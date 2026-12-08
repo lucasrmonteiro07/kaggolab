@@ -25,7 +25,8 @@
 
 |  | |
 |---|---|
-| ⚡ **Duas nuvens, um botão** | Kaggle (2× T4, TPU v5e-8) e Google Colab (T4, TPU v5e-1) lado a lado. Quando a fila do Kaggle trava, troque para o Colab num clique. |
+| ⚡ **Duas nuvens, um botão** | Kaggle (2× T4, TPU v5e-8) e Google Colab (T4, TPU v5e-1) lado a lado, cada um com o seu logo. |
+| 🛟 **Plano B para fila travada** | Se a GPU do Kaggle ficar na fila além do tempo que você escolher, o trabalho sai da fila e roda no Colab (ou na CPU do Kaggle). Modelos de vídeo pesados trocam sozinhos por um modelo menor, com os mesmos prompts. |
 | 🖥️ **A máquina na sua frente** | Placas, ventoinhas e LEDs seguem o estado real. Uso, VRAM, temperatura e potência de cada GPU, CPU e RAM, com gráficos. |
 | 📜 **Console ao vivo** | A saída do script aparece enquanto ele roda, nos dois serviços. |
 | 📦 **Resultados no seu PC** | Tudo o que o código salvar em `/kaggle/working` vem para `Downloads\Kaggolab\<trabalho>`. Vídeos e imagens abrem num player dentro do app. |
@@ -60,7 +61,7 @@ Também abre `.py` e `.ipynb` do computador e anexa datasets, modelos e competi�
 
 ## Kaggle ou Colab?
 
-|  | <img src="https://img.shields.io/badge/Kaggle-20beff?style=flat-square" alt=""> | <img src="https://img.shields.io/badge/Colab-f9ab00?style=flat-square" alt=""> |
+|  | <img src="web/logos/kaggle.svg" height="18" alt="Kaggle"> | <img src="web/logos/colab.svg" height="18" alt=""> **Colab** |
 |---|---|---|
 | **GPU** | 2× Tesla T4, 16 GB cada | 1× Tesla T4, 15 GB |
 | **TPU** | v5e-8 (até 9 h por vez) | v5e-1 |
@@ -69,6 +70,16 @@ Também abre `.py` e `.ipynb` do computador e anexa datasets, modelos e competi�
 | **Fila** | pode esperar quando a GPU está concorrida | a máquina sai na hora |
 | **Dados** | anexa datasets, modelos e competições | — |
 | **Fica aberto?** | não: roda no Kaggle mesmo com o app fechado | sim: o app acompanha a máquina |
+
+### Plano B
+
+Com **Plano B após 15 min** ligado (o padrão), um trabalho de GPU ou TPU que ficar na fila do Kaggle por mais tempo que isso:
+
+1. sai da fila do Kaggle (o notebook recém-criado é apagado; um notebook com versões anteriores nunca é apagado);
+2. roda no **Colab**, que entrega a máquina na hora, ou, sem login no Colab, na **CPU do Kaggle**, que não tem fila;
+3. se for um modelo de vídeo pesado (LTX-Video ou Wan 2.1), troca pelo **AnimateDiff-Lightning** com os mesmos prompts: numa T4 do Colab, 2 vídeos saem em ~3 min.
+
+Enquanto espera, a tela mostra quanto falta para o plano B assumir. O app também avisa quando há uma versão nova aqui no GitHub.
 
 <p align="center">
   <img src="docs/tela-colab.png" alt="Trabalho rodando na GPU T4 do Google Colab" width="92%">
@@ -155,6 +166,8 @@ go test ./...
 | `anexos.go` | datasets, modelos e competições do Kaggle por link |
 | `mcp.go` | servidor MCP por stdio |
 | `config.go` | `.env` e migração de pastas |
+| `versao.go` | versão do app e aviso de versão nova no GitHub |
+| `web/planob.js` | plano B quando a fila do Kaggle trava |
 | `web/` | interface (HTML, CSS e JS puros) e os modelos prontos em `web/modelos/` |
 
 </details>

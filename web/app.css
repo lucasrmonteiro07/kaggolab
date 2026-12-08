@@ -299,3 +299,18 @@ dialog.midia { width: min(1100px, 90vw); padding: 0; overflow: hidden; backgroun
 .linha-anexos.desligada { opacity: .5; }
 #dlgColab input { width: 100%; }
 .term .src-colab { color: var(--amarelo); }
+
+/* logos dos serviços */
+.logo-kaggle { height: 15px; width: auto; display: block; margin: 2px 0 3px; }
+.logo-kaggle-topo { height: 14px; width: auto; opacity: .9; }
+.logo-colab { height: 14px; width: auto; flex: none; }
+.logo-linha { display: inline-flex; align-items: center; gap: 5px; }
+.conta-colab:not(.logado) .logo-colab { filter: grayscale(1); opacity: .6; }
+.segmentado.provedor button[aria-checked="false"] img { filter: grayscale(.6); opacity: .75; }
+
+/* plano B */
+.plano-b { gap: 5px; }
+.plano-b input { accent-color: var(--nv); margin: 0; }
+.plano-b.desligada { opacity: .45; }
+.term .src-planob { color: var(--azul); }
+.novidade { height: 36px; padding: 0 12px; font-size: 12.5px; color: var(--nv-claro); border-color: #76b90066; }

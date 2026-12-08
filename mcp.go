@@ -98,7 +98,7 @@ func servirMCP(in io.Reader, out io.Writer) {
 			responder(m.ID, map[string]any{
 				"protocolVersion": vazio(p.ProtocolVersion, "2025-06-18"),
 				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "kaggolab", "version": "1.1.0"},
+				"serverInfo":      map[string]any{"name": "kaggolab", "version": versaoApp},
 				"instructions":    "Roda código Python nas máquinas grátis do Kaggle (GPU T4 ×2, TPU, CPU) da conta configurada no Kaggolab.",
 			}, nil)
 		case "ping":

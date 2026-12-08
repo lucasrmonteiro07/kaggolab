@@ -150,8 +150,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 	case "colabCodigo":
 		v, err := colabLoginCodigo(p.Token)
 		responder(w, v, err)
+	case "versao":
+		responder(w, checarVersao(), nil)
 	case "site":
-		if !strings.HasPrefix(p.Caminho, "https://www.kaggle.com/") {
+		if !strings.HasPrefix(p.Caminho, "https://www.kaggle.com/") && !strings.HasPrefix(p.Caminho, "https://github.com/"+repoGitHub+"/") {
 			responder(w, nil, errString("endereço não permitido"))
 			return
 		}

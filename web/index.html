@@ -5,17 +5,19 @@
 <title>Kaggolab</title>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="planob.js" defer></script>
 </head>
 <body>
 <header class="topo">
   <div class="marca"><img src="icone.png" alt=""><div><b>Kaggolab</b><small id="usuario">conectando ao Kaggle…</small></div></div>
   <div class="cotas">
+    <img class="logo-kaggle-topo" src="logos/kaggle.svg" alt="Kaggle" title="Cota semanal do Kaggle">
     <div class="cota" id="cotaGPU"><div class="cota-txt"><span>GPU</span><b>–</b></div><div class="barra"><i></i></div></div>
     <div class="cota" id="cotaTPU"><div class="cota-txt"><span>TPU</span><b>–</b></div><div class="barra"><i></i></div></div>
     <small id="renova"></small>
   </div>
   <div class="acoes-topo">
-    <button class="conta-colab" id="btColab" title="Conta Google usada no Colab"><span class="ponto" aria-hidden="true"></span><span id="colabTxt">Colab</span></button>
+    <button class="conta-colab" id="btColab" title="Conta Google usada no Colab"><img class="logo-colab" src="logos/colab.svg" alt=""><span class="ponto" aria-hidden="true"></span><span id="colabTxt">Colab</span></button>
     <button class="icone" id="btAtualizar" title="Atualizar (F5)" aria-label="Atualizar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
     <button class="icone" id="btConfig" title="Token do Kaggle" aria-label="Configurar o token do Kaggle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </div>
@@ -54,8 +56,8 @@
       </div>
       <div class="opcoes">
         <div class="segmentado provedor" id="provedor" role="radiogroup" aria-label="Onde rodar">
-          <button data-v="kaggle" role="radio">Kaggle<small>30 h/sem</small></button>
-          <button data-v="colab" role="radio">Colab<small>conta Google</small></button>
+          <button data-v="kaggle" role="radio" aria-label="Kaggle"><img class="logo-kaggle" src="logos/kaggle.svg" alt=""><small>30 h/sem</small></button>
+          <button data-v="colab" role="radio" aria-label="Google Colab"><span class="logo-linha"><img class="logo-colab" src="logos/colab.svg" alt="">Colab</span><small>conta Google</small></button>
         </div>
         <div class="segmentado" id="maquina" role="radiogroup" aria-label="Máquina">
           <button data-v="NvidiaTeslaT4" role="radio"><span>GPU T4 ×2</span><small>2 × 16 GB</small></button>
@@ -66,6 +68,12 @@
         <label class="campo" id="campoLimite" title="Tempo máximo da execução: se passar, o Kaggle desliga a máquina. A cota só gasta o tempo usado de verdade.">Limite
           <select id="limite">
             <option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option><option value="9">9 h</option><option value="12" selected>12 h</option>
+          </select>
+        </label>
+        <label class="campo plano-b" id="campoPlanoB" title="Se a GPU ou TPU do Kaggle ficar na fila além desse tempo, o trabalho sai da fila e roda no Colab (ou na CPU do Kaggle, sem login no Colab). Modelos de vídeo pesados trocam por um modelo menor com os mesmos prompts.">
+          <input type="checkbox" id="planoB" checked> Plano B após
+          <select id="planoBMin" aria-label="Minutos na fila antes do plano B">
+            <option value="5">5 min</option><option value="10">10 min</option><option value="15" selected>15 min</option><option value="30">30 min</option><option value="60">1 h</option>
           </select>
         </label>
         <div class="espaco"></div>

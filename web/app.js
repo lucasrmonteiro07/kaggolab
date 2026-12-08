@@ -45,9 +45,9 @@ if torch.cuda.is_available():
 open("/kaggle/working/resultado.txt", "w").write("GPU ok\\n")
 ` },
   { nome: "Vídeo com IA (Wan 2.1)", desc: "Vídeo curto a partir de texto, um por placa nas 2 GPUs", titulo: "video com ia", maquina: "NvidiaTeslaT4", limite: 3,
-    arquivo: "modelos/video_wan.py" },
+    arquivo: "modelos/video_wan.py", menor: "modelos/video_cpu.py" },
   { nome: "Vídeo com IA (LTX-Video)", desc: "O mais rápido na GPU: 2 vídeos de ~2 s, prompts longos em inglês", titulo: "video ltx", maquina: "NvidiaTeslaT4", limite: 3,
-    arquivo: "modelos/video_ltx.py" },
+    arquivo: "modelos/video_ltx.py", menor: "modelos/video_cpu.py" },
   { nome: "Vídeo rápido na CPU (AnimateDiff)", desc: "2 s de vídeo sem fila e sem gastar cota (~20 min)", titulo: "video rapido cpu", maquina: "Cpu", limite: 1,
     arquivo: "modelos/video_cpu.py" },
   { nome: "Gerar imagem (SDXL Turbo)", desc: "Cria imagens a partir de um texto e salva como PNG", titulo: "gerar imagem sdxl", maquina: "NvidiaTeslaT4", limite: 1,
@@ -236,6 +236,7 @@ function escolherMaquina(v) {
   estado.maquina = v;
   for (const b of $("maquina").querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.v === v));
   ajustarLimite(v);
+  if (typeof atualizarPlanoB === "function") atualizarPlanoB();
   guardarRascunho();
   // sem máquina ligada, a imagem mostra a máquina escolhida (desligada); o console do último trabalho continua
   if (!estado.acompanhando && (estado.vmMaq !== v || estado.vmProv !== estado.provedor)) {
@@ -275,6 +276,7 @@ function escolherProvedor(v, salvar = true) {
     ? "Tempo máximo da execução: se passar, o Kaggolab desliga a máquina do Colab."
     : "Tempo máximo da execução: se passar, o Kaggle desliga a máquina. A cota só gasta o tempo usado de verdade.";
   ajustarLimite(estado.maquina);
+  if (typeof atualizarPlanoB === "function") atualizarPlanoB();
   infoSlug();
   if (!estado.acompanhando && estado.vmProv !== estado.provedor) {
     montarVM(estado.maquina, estado.provedor); estadoVM("desligada"); $("tempo").textContent = "00:00";
@@ -289,7 +291,7 @@ $("limite").addEventListener("change", guardarRascunho);
 
 function guardarRascunho() {
   try {
-    localStorage.setItem("rascunho", JSON.stringify({ slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor }));
+    localStorage.setItem("rascunho", JSON.stringify({ slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor, planoB: $("planoB").checked, planoBMin: $("planoBMin").value }));
   } catch { /* sem espaço: ignora */ }
 }
 function restaurarRascunho() {
@@ -301,6 +303,7 @@ function restaurarRascunho() {
   $("nome").value = r.nome || ""; ta.value = r.codigo || "";
   $("internet").checked = r.internet !== false; $("limite").value = r.limite || "12";
   $("anexos").value = r.anexos || ""; infoAnexos();
+  $("planoB").checked = r.planoB !== false; if (r.planoBMin) $("planoBMin").value = r.planoBMin;
   escolherMaquina(r.maquina || "NvidiaTeslaT4");
   numerar(); infoSlug();
 }
@@ -639,8 +642,10 @@ async function rodarAgora() {
     // o mesmo nome no outro serviço vira outro trabalho
     const slugPedido = colab === ehColab(estado.slug) ? estado.slug : "";
     if (colab) bt.textContent = "Ligando a máquina…";
-    const r = await api("rodar", { pedido: { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor } });
+    const pedido = { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor };
+    const r = await api("rodar", { pedido });
     estado.slug = r.slug; infoSlug(); guardarRascunho();
+    if (typeof guardarEnvio === "function") guardarEnvio(r.slug, r.versao, pedido);
     estado.enviadoEm = Date.now();
     localStorage.setItem("inicio:" + r.slug, String(estado.enviadoEm));
     localStorage.setItem("maq:" + r.slug, estado.maquina);
@@ -716,6 +721,8 @@ function acompanhar(slug, recemEnviado) {
     // logo depois de enviar, o Kaggle ainda pode responder com o resultado da versão anterior
     if (FINAIS.has(s.status) && !estado.vistoAtivo && recemEnviado && Date.now() - estado.enviadoEm < 45000) { estado.timer = setTimeout(passo, 4000); return; }
     if (s.status !== estado.ultimo) { estado.ultimo = s.status; narrar(s.status, s.falha); }
+    if (typeof talvezPlanoB === "function" && await talvezPlanoB(slug, s.status)) return; // o plano B assumiu e acompanha o trabalho novo
+    if (estado.acompanhando !== slug) return;
     estadoVM(ESTADO_VM[s.status] || "desligada");
     if (s.status === "RUNNING") ligarVivo(slug);
     if (FINAIS.has(s.status)) {
@@ -898,3 +905,13 @@ atualizarTudo().then(() => {
 });
 try { if (Notification.permission === "default") Notification.requestPermission(); } catch { /* ignora */ }
 setInterval(() => { if (!document.hidden) carregarConta(); }, 120000);
+
+// ---------- versão nova no GitHub ----------
+api("versao").then((v) => {
+  if (!v || !v.nova) return;
+  const b = document.createElement("button");
+  b.className = "novidade"; b.textContent = "Nova versão " + v.nova;
+  b.title = `Abrir a página da versão ${v.nova} no GitHub (esta é a ${v.atual})`;
+  b.addEventListener("click", () => api("site", { caminho: v.endereco }).catch((e) => toast(e.message, true)));
+  $("btColab").before(b);
+}).catch(() => { /* sem internet: ignora */ });
