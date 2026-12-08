@@ -1,0 +1,18 @@
+# credenciais: ficam só neste computador
+.env
+.env.*
+!.env.example
+*.token
+access_token
+kaggle.json
+
+# executáveis gerados (publicar como Release, não no código)
+*.exe
+*.exe.old
+*.old.exe
+dist/
+
+# saídas e lixo local
+*.log
+*.tmp
+__pycache__/

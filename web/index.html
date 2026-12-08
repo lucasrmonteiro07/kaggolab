@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Kaggolab</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="topo">
+  <div class="marca"><img src="icone.png" alt=""><div><b>Kaggolab</b><small id="usuario">conectando ao Kaggle…</small></div></div>
+  <div class="cotas">
+    <div class="cota" id="cotaGPU"><div class="cota-txt"><span>GPU</span><b>–</b></div><div class="barra"><i></i></div></div>
+    <div class="cota" id="cotaTPU"><div class="cota-txt"><span>TPU</span><b>–</b></div><div class="barra"><i></i></div></div>
+    <small id="renova"></small>
+  </div>
+  <div class="acoes-topo">
+    <button class="conta-colab" id="btColab" title="Conta Google usada no Colab"><span class="ponto" aria-hidden="true"></span><span id="colabTxt">Colab</span></button>
+    <button class="icone" id="btAtualizar" title="Atualizar (F5)" aria-label="Atualizar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+    <button class="icone" id="btConfig" title="Token do Kaggle" aria-label="Configurar o token do Kaggle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <aside class="lateral">
+    <button class="secundario largo" id="btNovo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Novo trabalho</button>
+    <div class="titulo-secao">Seus trabalhos</div>
+    <ul id="lista"><li class="vazio">carregando…</li></ul>
+  </aside>
+
+  <section class="centro">
+    <!-- a máquina virtual -->
+    <div class="vm" id="vm" data-estado="desligada">
+      <div class="vm-topo">
+        <span class="led-power" aria-hidden="true"></span>
+        <div class="vm-id"><b id="vmNome">kaggle-vm</b><small id="vmSpec">4 vCPU · 29 GB RAM · 2× Tesla T4</small></div>
+        <span class="vm-estado" id="vmEstado">desligada</span>
+        <div class="vm-relogio"><small>tempo ligada</small><b id="tempo">00:00</b></div>
+      </div>
+      <div class="slots" id="slots"></div>
+      <div class="vm-base">
+        <div class="medidor" id="medCPU"><span>CPU</span><div class="barra"><i></i></div><b>–</b></div>
+        <div class="medidor" id="medRAM"><span>RAM</span><div class="barra"><i></i></div><b>–</b></div>
+        <small class="vm-nota" id="vmNota">As medidas da máquina aparecem enquanto o trabalho roda.</small>
+      </div>
+    </div>
+
+    <!-- o código -->
+    <div class="editor">
+      <div class="linha-nome">
+        <label for="nome" class="so-leitor">Nome do trabalho</label>
+        <input id="nome" placeholder="Nome do trabalho (ex.: teste de gpu)" maxlength="50" spellcheck="false">
+        <span class="slug" id="slugInfo"></span>
+      </div>
+      <div class="opcoes">
+        <div class="segmentado provedor" id="provedor" role="radiogroup" aria-label="Onde rodar">
+          <button data-v="kaggle" role="radio">Kaggle<small>30 h/sem</small></button>
+          <button data-v="colab" role="radio">Colab<small>conta Google</small></button>
+        </div>
+        <div class="segmentado" id="maquina" role="radiogroup" aria-label="Máquina">
+          <button data-v="NvidiaTeslaT4" role="radio"><span>GPU T4 ×2</span><small>2 × 16 GB</small></button>
+          <button data-v="TpuV5E8" role="radio"><span>TPU v5e-8</span><small>8 núcleos</small></button>
+          <button data-v="Cpu" role="radio"><span>CPU</span><small>sem cota</small></button>
+        </div>
+        <label class="chave"><input type="checkbox" id="internet" checked><span></span>Internet</label>
+        <label class="campo" id="campoLimite" title="Tempo máximo da execução: se passar, o Kaggle desliga a máquina. A cota só gasta o tempo usado de verdade.">Limite
+          <select id="limite">
+            <option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option><option value="9">9 h</option><option value="12" selected>12 h</option>
+          </select>
+        </label>
+        <div class="espaco"></div>
+        <div class="menu-wrap">
+          <button id="btModelos" aria-haspopup="menu">Modelos <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="menu" id="menuModelos" hidden></div>
+        </div>
+        <button id="btArquivo" title="Abrir .py ou .ipynb do computador"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg> Abrir arquivo</button>
+        <input type="file" id="arquivo" accept=".py,.ipynb,.txt" hidden>
+        <button class="primario ligar" id="btRodar" title="Ctrl+Enter"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.72 0"/></svg> Ligar e rodar</button>
+      </div>
+      <div class="linha-anexos">
+        <label for="anexos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg> Dados do Kaggle</label>
+        <input id="anexos" spellcheck="false" autocomplete="off" placeholder="cole links de datasets, modelos ou competições, separados por vírgula · aparecem em /kaggle/input" aria-describedby="anexosInfo">
+        <small id="anexosInfo" class="anexos-info"></small>
+      </div>
+      <div class="codigo">
+        <pre class="numeros" id="numeros" aria-hidden="true">1</pre>
+        <textarea id="codigo" aria-label="Código Python" spellcheck="false" wrap="off" placeholder="# escreva o código Python aqui&#10;# ou escolha um modelo em “Modelos”"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="direita">
+    <div class="terminal">
+      <div class="term-topo">
+        <i></i><i></i><i></i>
+        <span id="termTitulo">console · kaggle-vm</span>
+        <button class="link" id="btCopiarLog" title="Copiar o console">copiar</button>
+      </div>
+      <pre class="term" id="term"></pre>
+    </div>
+    <div class="arquivos-box">
+      <div class="titulo-secao">Arquivos gerados <small>(o que o código salvar em /kaggle/working, também no Colab)</small></div>
+      <ul class="arquivos" id="arquivos"><li class="vazio">nenhum ainda</li></ul>
+      <div class="acoes-exec">
+        <button id="btBaixar" disabled>Baixar tudo</button>
+        <button id="btPasta">Abrir pasta</button>
+        <button id="btSite" disabled>Ver no Kaggle</button>
+        <button class="perigo" id="btApagar" disabled title="Apaga o notebook do Kaggle">Apagar</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlgConfig">
+  <form method="dialog">
+    <h2>Token do Kaggle</h2>
+    <p>Gere em <b>kaggle.com → Settings → API Tokens → Generate New Token</b> e cole aqui. Ele fica salvo só neste computador, no arquivo <code>.env</code> ao lado do Kaggolab.exe (que nunca vai para o git).</p>
+    <input id="token" type="password" placeholder="KGAT_…" autocomplete="off" spellcheck="false">
+    <p class="erro" id="tokenErro"></p>
+    <menu><button value="cancelar">Cancelar</button><button class="primario" id="btSalvarToken" value="salvar">Salvar</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlgColab">
+  <form method="dialog">
+    <h2>Entrar no Google Colab</h2>
+    <div id="colabPassos">
+      <p>1. Clique em <b>Abrir a página do Google</b>, escolha a sua conta e autorize o <b>Colab CLI</b>.</p>
+      <p>2. O Google mostra um código. Copie e cole aqui:</p>
+      <input id="colabCodigo" placeholder="código de autorização" autocomplete="off" spellcheck="false">
+    </div>
+    <p class="erro" id="colabErro"></p>
+    <menu><button value="cancelar">Cancelar</button><button id="btColabAbrir">Abrir a página do Google</button><button class="primario" id="btColabEntrar" value="entrar" disabled>Entrar</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlgConfirma">
+  <form method="dialog">
+    <h2 id="confTitulo"></h2>
+    <p id="confTexto"></p>
+    <menu><button value="nao">Cancelar</button><button class="perigo" value="sim" id="confSim">Confirmar</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlgMidia" class="midia">
+  <form method="dialog">
+    <div class="midia-topo"><b id="midiaNome"></b><button value="fechar" aria-label="Fechar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="midia-caixa" id="midiaCaixa"></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>
