@@ -85,8 +85,8 @@ atexit.register(_fim)
 
 // comTelemetria põe a linha do coletor antes do código do usuário (uma linha só: os números de linha dos
 // erros mudam em apenas 1).
-func comTelemetria(codigo string) string {
-	b64 := base64.StdEncoding.EncodeToString([]byte(telemetriaPy))
+func comTelemetria(codigo string, extra ...string) string {
+	b64 := base64.StdEncoding.EncodeToString([]byte(telemetriaPy + strings.Join(extra, "")))
 	return `exec(__import__("base64").b64decode("` + b64 + `").decode(), {})` + comentarioLinha + "\n" + semTelemetria(codigo)
 }
 

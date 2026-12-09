@@ -324,6 +324,8 @@ function escolherProvedor(v, salvar = true) {
   }
   // no Colab a máquina sempre tem internet e não há "Dados do Kaggle"
   $("internet").disabled = colab; if (colab) $("internet").checked = true;
+  // guardar modelos usa notebooks do Kaggle: no Colab não vale
+  $("guardar").disabled = colab; $("campoGuardar").classList.toggle("desligada", colab);
   $("anexos").disabled = colab;
   $("anexos").closest(".linha-anexos").classList.toggle("desligada", colab);
   $("anexos").title = colab ? "Os dados do Kaggle só podem ser anexados quando roda no Kaggle" : "";
@@ -342,11 +344,12 @@ function escolherProvedor(v, salvar = true) {
 }
 $("provedor").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) escolherProvedor(b.dataset.v); });
 $("internet").addEventListener("change", guardarRascunho);
+$("guardar").addEventListener("change", guardarRascunho);
 $("limite").addEventListener("change", guardarRascunho);
 
 function guardarRascunho() {
   try {
-    localStorage.setItem("rascunho", JSON.stringify({ slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor, planoB: $("planoB").checked, planoBMin: $("planoBMin").value }));
+    localStorage.setItem("rascunho", JSON.stringify({ slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, guardar: $("guardar").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor, planoB: $("planoB").checked, planoBMin: $("planoBMin").value }));
   } catch { /* sem espaço: ignora */ }
 }
 function restaurarRascunho() {
@@ -356,7 +359,7 @@ function restaurarRascunho() {
   estado.slug = r.slug || "";
   escolherProvedor(r.provedor || provDe(r.slug), false);
   $("nome").value = r.nome || ""; ta.value = modeloAtual(r.codigo || "");
-  $("internet").checked = r.internet !== false; $("limite").value = r.limite || "12";
+  $("internet").checked = r.internet !== false; $("guardar").checked = r.guardar !== false; $("limite").value = r.limite || "12";
   $("anexos").value = r.anexos || ""; infoAnexos();
   $("planoB").checked = r.planoB !== false; if (r.planoBMin) $("planoBMin").value = r.planoBMin;
   escolherMaquina(r.maquina || "NvidiaTeslaT4");
@@ -787,9 +790,10 @@ async function rodarAgora() {
     // o mesmo nome no outro serviço vira outro trabalho
     const slugPedido = colab === ehColab(estado.slug) ? estado.slug : "";
     if (colab) bt.textContent = "Ligando a máquina…";
-    const pedido = { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor };
+    const pedido = { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor, guardar: !colab && $("guardar").checked };
     const r = await api("rodar", { pedido });
     estado.slug = r.slug; infoSlug(); guardarRascunho();
+    if (pedido.guardar) localStorage.setItem("guardar:" + r.slug, "1"); else localStorage.removeItem("guardar:" + r.slug);
     if (typeof guardarEnvio === "function") guardarEnvio(r.slug, r.versao, pedido);
     estado.enviadoEm = Date.now();
     localStorage.setItem("inicio:" + r.slug, String(estado.enviadoEm));
@@ -890,12 +894,24 @@ function avisarFim(st) {
   try { if (document.hidden && Notification.permission === "granted") new Notification("Kaggolab", { body: ok ? "Execução concluída" : "Terminou com erro" }); } catch { /* ignora */ }
 }
 
+// os modelos que a execução baixou vão para o notebook de cache da conta (uma vez por envio, na CPU, sem cota)
+async function guardarModelos(slug, s) {
+  if (!localStorage.getItem("guardar:" + slug)) return;
+  localStorage.removeItem("guardar:" + slug);
+  if (!s.cache) return;
+  try {
+    const r = await api("guardarCache", { slug });
+    if (r.cache) termLinha("kaggolab", "guardando os modelos na sua conta (na CPU, sem gastar cota): a próxima execução começa sem baixar");
+  } catch (e) { termLinha("erro", "não consegui guardar os modelos: " + e.message); }
+}
+
 async function carregarSaida(slug, status) {
   try {
     const s = await api("saida", { slug });
     $("term").querySelector(".vivo")?.remove();
     if (s.log && s.log.trim()) termSaida(s.log); else termLinha("vm", "(o script não imprimiu nada)");
     aplicarTelemetria(s.telemetria);
+    guardarModelos(slug, s);
     estado.arquivos = s.arquivos || [];
     const ul = $("arquivos");
     if (!estado.arquivos.length) { ul.innerHTML = `<li class="vazio">nenhum (salve em /kaggle/working para aparecer aqui)</li>`; $("btBaixar").disabled = true; }

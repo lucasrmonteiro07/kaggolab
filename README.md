@@ -81,6 +81,17 @@ Com **Plano B após 15 min** ligado (o padrão), um trabalho de GPU ou TPU que f
 
 Enquanto espera, a tela mostra quanto falta para o plano B assumir. O app também avisa quando há uma versão nova aqui no GitHub.
 
+### Guardar modelos
+
+Com **Guardar modelos** ligado (o padrão, só no Kaggle), os pesos que um trabalho baixa ficam guardados num notebook privado da sua conta, que o app esconde da lista. Na próxima execução eles são copiados para a máquina antes do seu código começar, sem baixar de novo.
+
+- **O que é guardado:** o cache do Hugging Face (`~/.cache/huggingface`), o do torch hub (`~/.cache/torch`) e qualquer pasta marcada no script com uma linha `# kaggolab: guardar /caminho/da/pasta`. Os modelos de vídeo já marcam a pasta de pesos do Wan2GP.
+- **Quando é guardado:** só quando a execução baixou algo novo (10 MB ou mais). O app roda o notebook de cache na CPU do Kaggle, sem gastar cota.
+- **Limite:** a saída de um trabalho no Kaggle vai até 20 GB. O que passar disso fica de fora e continua sendo baixado. O LTX-Video, com cerca de 20,6 GB de pesos, cabe só em parte.
+- **Apagar:** apagar um trabalho apaga também os modelos guardados dele.
+
+Medido num teste com um modelo de 1 GB na CPU do Kaggle: ler os modelos guardados vai a ~270 MB/s; baixar do Hugging Face vai a ~130 MB/s. O ganho é maior com modelos grandes e com fontes mais lentas que o Hugging Face.
+
 <p align="center">
   <img src="docs/tela-colab.png" alt="Trabalho rodando na GPU T4 do Google Colab" width="92%">
 </p>
@@ -170,6 +181,7 @@ go test ./...
 | `anexos.go` | datasets, modelos e competições do Kaggle por link |
 | `mcp.go` | servidor MCP por stdio |
 | `mcpsetup.go` | conecta o Kaggolab ao Claude Desktop, Claude Code e Cursor |
+| `cache.go` | guardar modelos: restaura e guarda pastas de pesos num notebook de cache privado |
 | `web/maquina.js` | desenho da máquina: ventoinhas no ritmo do uso, LED pela temperatura, núcleos e RAM |
 | `web/interface.js` | teclado nos seletores, console e tela dos assistentes |
 | `config.go` | `.env` e migração de pastas |

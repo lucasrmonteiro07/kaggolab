@@ -366,7 +366,8 @@ dialog.midia { width: min(1100px, 90vw); padding: 0; overflow: hidden; backgroun
 .segmentado.provedor button[aria-checked="true"] small { color: var(--amarelo); }
 .segmentado.provedor button[data-v="kaggle"][aria-checked="true"] { box-shadow: inset 0 0 0 1px #20beff; }
 .segmentado.provedor button[data-v="kaggle"][aria-checked="true"] small { color: #20beff; }
-.linha-anexos.desligada { opacity: .5; }
+.linha-anexos.desligada, .chave.desligada { opacity: .5; }
+.chave.desligada { cursor: not-allowed; }
 #dlgColab input { width: 100%; }
 .term .src-colab { color: var(--amarelo); }
 

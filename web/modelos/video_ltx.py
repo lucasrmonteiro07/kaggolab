@@ -15,6 +15,7 @@ PASSOS = 6            # o destilado foi feito para poucos passos (6 a 8)
 RESOLUCAO = "832x480" # na T4 use 832x480 ou 480x832 (vertical)
 SEMENTE = 42
 
+# kaggolab: guardar /tmp/Wan2GP/ckpts
 import json, os, subprocess, sys, time
 from pathlib import Path
 
@@ -27,8 +28,9 @@ PY = f"{ENV}/bin/python"
 t0 = time.time()
 
 # 1) instalar (fora de /kaggle/working, para não virar "arquivo gerado")
-if not os.path.isdir(REPO):
-    sh(f"git clone -q --depth 1 https://github.com/deepbeepmeep/Wan2GP.git {REPO}")
+if not os.path.exists(f"{REPO}/wgp.py"):  # a pasta pode já existir só com os modelos guardados (ckpts)
+    sh(f"rm -rf /tmp/wgp-src && git clone -q --depth 1 https://github.com/deepbeepmeep/Wan2GP.git /tmp/wgp-src")
+    sh(f"mkdir -p {REPO} && cp -an /tmp/wgp-src/. {REPO}/ && rm -rf /tmp/wgp-src")
 sh("pip -q install uv")
 if not os.path.exists(PY):
     sh(f"uv venv -q {ENV} --python 3.11")

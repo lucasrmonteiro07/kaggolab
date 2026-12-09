@@ -127,6 +127,9 @@ func api(w http.ResponseWriter, r *http.Request) {
 			abrirPasta(dest)
 		}
 		responder(w, map[string]any{"pasta": dest, "quantos": n}, err)
+	case "guardarCache":
+		cs, err := guardarCache(p.Slug)
+		responder(w, map[string]string{"cache": cs}, err)
 	case "apagar":
 		responder(w, map[string]bool{"ok": true}, apagarNotebook(p.Slug))
 	case "token":

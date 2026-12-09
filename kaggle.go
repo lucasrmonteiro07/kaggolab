@@ -261,6 +261,9 @@ func listarNotebooks() ([]Notebook, error) {
 			continue // resto de notebook apagado ou sem acesso: o Kaggle lista sem endereço
 		}
 		n := paraNotebook(k, u)
+		if ehCache(n.Slug) {
+			continue // notebook de modelos guardados: o app cuida dele sozinho
+		}
 		n.Maquina = "" // a listagem não traz a máquina; a página usa a que ela mesma enviou
 		lista = append(lista, n)
 	}
@@ -348,6 +351,7 @@ type Pedido struct {
 	HorasMax float64  `json:"horasMax"`
 	Anexos   []string `json:"anexos"`   // datasets, modelos, competições e notebooks do Kaggle (links ou referências)
 	Provedor string   `json:"provedor"` // "kaggle" (padrão) ou "colab"
+	Guardar  bool     `json:"guardar"`  // guarda os modelos baixados na conta e reaproveita na próxima vez (cache.go)
 }
 
 type Enviado struct {
@@ -396,10 +400,24 @@ func rodar(p Pedido) (Enviado, error) {
 	if slug == "" {
 		slug = slugDe(p.Titulo)
 	}
+	texto := comTelemetria(p.Codigo)
+	if p.Guardar && !ehCache(slug) {
+		texto = comTelemetria(p.Codigo, trechoCache(slug, p.Codigo))
+		if cachePronto(slug) {
+			ref := u + "/" + slugCache(slug)
+			ja := false
+			for _, n := range anexos.Notebooks {
+				ja = ja || n == ref
+			}
+			if !ja {
+				anexos.Notebooks = append(anexos.Notebooks, ref)
+			}
+		}
+	}
 	req := map[string]any{
 		"slug":           u + "/" + slug,
 		"newTitle":       p.Titulo,
-		"text":           comTelemetria(p.Codigo),
+		"text":           texto,
 		"language":       "python",
 		"kernelType":     "script",
 		"isPrivate":      true,
@@ -516,6 +534,7 @@ type Saida struct {
 	Log        string          `json:"log"`
 	Arquivos   []Arquivo       `json:"arquivos"`
 	Telemetria json.RawMessage `json:"telemetria,omitempty"`
+	Cache      bool            `json:"cache,omitempty"` // a execução deixou modelos para guardar (cache.go)
 }
 
 func lerSaida(slug string) (Saida, error) {
@@ -548,6 +567,10 @@ func lerSaida(slug string) (Saida, error) {
 			s.Log = logLegivel(r.Log)
 		}
 		for _, f := range r.Files {
+			if strings.HasPrefix(f.FileName, pastaCache+"/") { // modelos guardados: não são "arquivos gerados"
+				s.Cache = s.Cache || f.FileName == pastaCache+"/manifesto.json"
+				continue
+			}
 			s.Arquivos = append(s.Arquivos, Arquivo{Nome: f.FileName, URL: f.URL})
 		}
 		if r.NextPageToken == "" {
@@ -678,7 +701,13 @@ func apagarNotebook(slug string) error {
 	if err != nil {
 		return err
 	}
-	return chamar("kernels.KernelsApiService", "DeleteKernel", map[string]any{"userName": u, "kernelSlug": slug}, nil)
+	if err := chamar("kernels.KernelsApiService", "DeleteKernel", map[string]any{"userName": u, "kernelSlug": slug}, nil); err != nil {
+		return err
+	}
+	if !ehCache(slug) { // os modelos guardados do trabalho vão junto (se houver)
+		_ = chamar("kernels.KernelsApiService", "DeleteKernel", map[string]any{"userName": u, "kernelSlug": slugCache(slug)}, nil)
+	}
+	return nil
 }
 
 func existe(caminho string) bool {

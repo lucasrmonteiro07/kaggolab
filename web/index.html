@@ -68,6 +68,7 @@
           <button data-v="Cpu" role="radio"><span>CPU</span><small>sem cota</small></button>
         </div>
         <label class="chave"><input type="checkbox" id="internet" role="switch" checked><span aria-hidden="true"></span>Internet</label>
+        <label class="chave" id="campoGuardar" title="Guarda na sua conta do Kaggle os modelos que o trabalho baixar (Hugging Face, torch hub e pastas marcadas com “# kaggolab: guardar”). Na próxima vez eles já estão na máquina, sem baixar de novo. Guardar não gasta cota: roda na CPU."><input type="checkbox" id="guardar" role="switch" checked><span aria-hidden="true"></span>Guardar modelos</label>
         <label class="campo" id="campoLimite" title="Tempo máximo da execução: se passar, o Kaggle desliga a máquina. A cota só gasta o tempo usado de verdade.">Limite
           <select id="limite">
             <option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option><option value="9">9 h</option><option value="12" selected>12 h</option>
