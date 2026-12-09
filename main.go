@@ -34,6 +34,9 @@ func novaChave() string {
 
 func servidor(host string) http.Handler {
 	sub, _ := fs.Sub(webFS, "web")
+	if d := os.Getenv("KAGGOLAB_WEB"); d != "" { // desenvolvimento: serve a interface direto da pasta
+		sub = os.DirFS(d)
+	}
 	arquivos := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host { // nenhum outro site alcança o app (DNS rebinding)
@@ -92,6 +95,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		Nomes   []string `json:"nomes"`
 		Caminho string   `json:"caminho"`
 		Pedido  Pedido   `json:"pedido"`
+		Alvo    string   `json:"alvo"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -149,6 +153,11 @@ func api(w http.ResponseWriter, r *http.Request) {
 		responder(w, map[string]string{"endereco": u}, err)
 	case "colabCodigo":
 		v, err := colabLoginCodigo(p.Token)
+		responder(w, v, err)
+	case "mcp":
+		responder(w, infoMCP(), nil)
+	case "mcpConectar":
+		v, err := conectarMCP(p.Alvo)
 		responder(w, v, err)
 	case "versao":
 		responder(w, checarVersao(), nil)

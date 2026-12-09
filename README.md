@@ -128,13 +128,17 @@ flowchart LR
 
 ## Usar com o Claude (MCP)
 
+No app, clique em **Assistentes** no topo: ele mostra se o Claude Desktop, o Claude Code e o Cursor já estão conectados e conecta cada um com um clique (guarda uma cópia do arquivo de configuração antes de mexer). Para outro assistente, a mesma tela dá o JSON pronto para colar.
+
+Pelo terminal, o equivalente é:
+
 ```bash
 claude mcp add kaggolab -s user -- "C:\caminho\Kaggolab.exe" --mcp
 ```
 
 | Ferramenta | Faz |
 |---|---|
-| `gpu_rodar` | envia código para GPU, TPU ou CPU e, se quiser, espera terminar |
+| `gpu_rodar` | envia código para GPU, TPU ou CPU, no Kaggle ou no Colab (`provedor`), e, se quiser, espera terminar |
 | `gpu_situacao` | estado do trabalho (fila, rodando, concluído, erro) |
 | `gpu_saida` | log e arquivos gerados, com opção de baixar |
 | `gpu_cota` | horas de GPU e TPU que sobram na semana |
@@ -165,6 +169,9 @@ go test ./...
 | `sintaxe.go` | checagem de sintaxe com o Python local |
 | `anexos.go` | datasets, modelos e competições do Kaggle por link |
 | `mcp.go` | servidor MCP por stdio |
+| `mcpsetup.go` | conecta o Kaggolab ao Claude Desktop, Claude Code e Cursor |
+| `web/maquina.js` | desenho da máquina: ventoinhas no ritmo do uso, LED pela temperatura, núcleos e RAM |
+| `web/interface.js` | teclado nos seletores, console e tela dos assistentes |
 | `config.go` | `.env` e migração de pastas |
 | `versao.go` | versão do app e aviso de versão nova no GitHub |
 | `web/planob.js` | plano B quando a fila do Kaggle trava |

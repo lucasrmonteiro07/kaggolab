@@ -23,13 +23,14 @@ type rpcMsg struct {
 var ferramentasMCP = []map[string]any{
 	{
 		"name":        "gpu_rodar",
-		"description": "Roda um script Python numa máquina do Kaggle (GPU 2× Tesla T4, TPU v5e-8 ou CPU) e, por padrão, espera terminar e devolve o log e a lista de arquivos gerados. Salve os resultados em /kaggle/working. A fila do Kaggle pode levar minutos. Use pip com subprocess ou '!pip install ...'.",
+		"description": "Roda um script Python numa máquina do Kaggle (GPU 2× Tesla T4, TPU v5e-8 ou CPU) ou do Google Colab (GPU T4, TPU v5e-1 ou CPU) e, por padrão, espera terminar e devolve o log e a lista de arquivos gerados. Salve os resultados em /kaggle/working (vale também no Colab). A fila de GPU do Kaggle pode levar minutos; o Colab entrega a máquina na hora, mas precisa de login feito no app Kaggolab e o trabalho só continua enquanto este servidor estiver aberto. Use pip com subprocess ou '!pip install ...'.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"codigo":      map[string]any{"type": "string", "description": "Código Python completo."},
 				"titulo":      map[string]any{"type": "string", "description": "Nome do trabalho (5+ letras). O mesmo nome atualiza o mesmo notebook."},
-				"maquina":     map[string]any{"type": "string", "enum": []string{"gpu", "tpu", "cpu"}, "description": "Padrão: gpu (2× T4)."},
+				"maquina":     map[string]any{"type": "string", "enum": []string{"gpu", "tpu", "cpu"}, "description": "Padrão: gpu (2× T4 no Kaggle, 1× T4 no Colab)."},
+				"provedor":    map[string]any{"type": "string", "enum": []string{"kaggle", "colab"}, "description": "Padrão: kaggle (30 h/semana de GPU, roda mesmo com tudo fechado). colab: sem fila, conta Google logada no app; anexos e internet desligada não se aplicam."},
 				"internet":    map[string]any{"type": "boolean", "description": "Padrão: true."},
 				"anexos":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Links ou referências de datasets, modelos, competições ou notebooks do Kaggle; ficam em /kaggle/input."},
 				"horas_max":   map[string]any{"type": "number", "description": "Tempo máximo da execução, em horas (padrão 3)."},
@@ -133,6 +134,7 @@ func chamarFerramenta(nome string, args json.RawMessage) (string, error) {
 		Codigo     string   `json:"codigo"`
 		Titulo     string   `json:"titulo"`
 		Maquina    string   `json:"maquina"`
+		Provedor   string   `json:"provedor"`
 		Internet   *bool    `json:"internet"`
 		Anexos     []string `json:"anexos"`
 		HorasMax   float64  `json:"horas_max"`
@@ -183,7 +185,19 @@ func chamarFerramenta(nome string, args json.RawMessage) (string, error) {
 		if a.HorasMax <= 0 {
 			a.HorasMax = 3
 		}
-		env, err := rodar(Pedido{Titulo: a.Titulo, Codigo: a.Codigo, Maquina: maq, Internet: internet, HorasMax: a.HorasMax, Anexos: a.Anexos})
+		prov := strings.ToLower(strings.TrimSpace(a.Provedor))
+		switch prov {
+		case "", "kaggle":
+			prov = "kaggle"
+		case "colab":
+			if e := estadoColab(); !e.Logado {
+				return "", fmt.Errorf("o Colab não está conectado: abra o app Kaggolab, clique em Colab no topo e entre com a conta Google (ou use provedor kaggle)")
+			}
+			a.Anexos = nil
+		default:
+			return "", fmt.Errorf("provedor desconhecido: %s (use kaggle ou colab)", a.Provedor)
+		}
+		env, err := rodar(Pedido{Titulo: a.Titulo, Codigo: a.Codigo, Maquina: maq, Internet: internet, HorasMax: a.HorasMax, Anexos: a.Anexos, Provedor: prov})
 		if err != nil {
 			return "", err
 		}

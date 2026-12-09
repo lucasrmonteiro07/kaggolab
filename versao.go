@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const versaoApp = "1.3.0"
+const versaoApp = "1.4.0"
 
 const repoGitHub = "lucasrmonteiro07/kaggolab"
 

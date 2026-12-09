@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <title>Kaggolab</title>
 <link rel="stylesheet" href="app.css">
+<script src="maquina.js" defer></script>
 <script src="app.js" defer></script>
+<script src="interface.js" defer></script>
 <script src="planob.js" defer></script>
 </head>
 <body>
@@ -18,6 +20,7 @@
   </div>
   <div class="acoes-topo">
     <button class="conta-colab" id="btColab" title="Conta Google usada no Colab"><img class="logo-colab" src="logos/colab.svg" alt=""><span class="ponto" aria-hidden="true"></span><span id="colabTxt">Colab</span></button>
+    <button class="bt-mcp" id="btMcp" title="Usar o Kaggolab pelo Claude, Cursor e outros assistentes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg><span>Assistentes</span><span class="ponto" aria-hidden="true"></span></button>
     <button class="icone" id="btAtualizar" title="Atualizar (F5)" aria-label="Atualizar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
     <button class="icone" id="btConfig" title="Token do Kaggle" aria-label="Configurar o token do Kaggle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </div>
@@ -61,10 +64,10 @@
         </div>
         <div class="segmentado" id="maquina" role="radiogroup" aria-label="Máquina">
           <button data-v="NvidiaTeslaT4" role="radio"><span>GPU T4 ×2</span><small>2 × 16 GB</small></button>
-          <button data-v="TpuV5E8" role="radio"><span>TPU v5e-8</span><small>8 núcleos</small></button>
+          <button data-v="TpuV5E8" role="radio"><span>TPU v5e-8</span><small>8 chips</small></button>
           <button data-v="Cpu" role="radio"><span>CPU</span><small>sem cota</small></button>
         </div>
-        <label class="chave"><input type="checkbox" id="internet" checked><span></span>Internet</label>
+        <label class="chave"><input type="checkbox" id="internet" role="switch" checked><span aria-hidden="true"></span>Internet</label>
         <label class="campo" id="campoLimite" title="Tempo máximo da execução: se passar, o Kaggle desliga a máquina. A cota só gasta o tempo usado de verdade.">Limite
           <select id="limite">
             <option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option><option value="9">9 h</option><option value="12" selected>12 h</option>
@@ -78,8 +81,8 @@
         </label>
         <div class="espaco"></div>
         <div class="menu-wrap">
-          <button id="btModelos" aria-haspopup="menu">Modelos <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <div class="menu" id="menuModelos" hidden></div>
+          <button id="btModelos" aria-haspopup="menu" aria-expanded="false" aria-controls="menuModelos">Modelos <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="menu" id="menuModelos" role="menu" aria-label="Modelos prontos" hidden></div>
         </div>
         <button id="btArquivo" title="Abrir .py ou .ipynb do computador"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg> Abrir arquivo</button>
         <input type="file" id="arquivo" accept=".py,.ipynb,.txt" hidden>
@@ -100,11 +103,15 @@
   <section class="direita">
     <div class="terminal">
       <div class="term-topo">
-        <i></i><i></i><i></i>
+        <span class="term-led" aria-hidden="true"></span>
         <span id="termTitulo">console · kaggle-vm</span>
-        <button class="link" id="btCopiarLog" title="Copiar o console">copiar</button>
+        <button class="term-bt" id="btLimparLog" title="Limpar a tela (o log completo continua salvo no trabalho)" aria-label="Limpar a tela do console"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>
+        <button class="term-bt" id="btCopiarLog" title="Copiar todo o console"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copiar</span></button>
       </div>
-      <pre class="term" id="term"></pre>
+      <div class="term-corpo">
+        <pre class="term" id="term" role="log" aria-live="off" aria-label="Console da máquina" tabindex="0"></pre>
+        <button class="term-novas" id="btNovas" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg> Novas linhas</button>
+      </div>
     </div>
     <div class="arquivos-box">
       <div class="titulo-secao">Arquivos gerados <small>(o que o código salvar em /kaggle/working, também no Colab)</small></div>
@@ -142,6 +149,22 @@
   </form>
 </dialog>
 
+<dialog id="dlgMcp" class="dlg-mcp" aria-labelledby="mcpTitulo">
+  <form method="dialog">
+    <div class="dlg-cab"><h2 id="mcpTitulo">Usar pelo Claude e outros assistentes</h2><button class="icone fechar" value="fechar" aria-label="Fechar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <p>O Kaggolab vira um servidor MCP: o assistente roda código nas GPUs do Kaggle e do Colab com o seu token, sem abrir o app. Ferramentas: <code>gpu_rodar</code>, <code>gpu_situacao</code>, <code>gpu_saida</code>, <code>gpu_cota</code>, <code>gpu_listar</code>.</p>
+    <ul class="alvos" id="mcpAlvos"><li class="carregando">verificando os assistentes instalados…</li></ul>
+    <details class="mcp-manual">
+      <summary>Outro assistente ou configuração manual</summary>
+      <div class="copiavel"><span>Claude Code (terminal)</span><button type="button" class="link" data-copiar="mcpComando">copiar</button></div>
+      <pre id="mcpComando"></pre>
+      <div class="copiavel"><span>JSON para <code>mcpServers</code> (Claude Desktop, Cursor, VS Code, Windsurf…)</span><button type="button" class="link" data-copiar="mcpJson">copiar</button></div>
+      <pre id="mcpJson"></pre>
+    </details>
+    <p class="mcp-exemplo">Depois, peça ao assistente: <i>“roda um teste de GPU no Kaggolab e me mostra a saída”</i>.</p>
+  </form>
+</dialog>
+
 <dialog id="dlgConfirma">
   <form method="dialog">
     <h2 id="confTitulo"></h2>
@@ -157,6 +180,6 @@
   </form>
 </dialog>
 
-<div class="toast" id="toast" role="status"></div>
+<div class="toast" id="toast" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path id="toastIc" d="M20 6 9 17l-5-5"/></svg><span id="toastTxt"></span></div>
 </body>
 </html>

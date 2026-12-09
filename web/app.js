@@ -17,7 +17,9 @@ async function api(acao, dados = {}) {
 let toastT;
 function toast(msg, ruim = false) {
   const t = $("toast");
-  t.textContent = msg; t.classList.toggle("ruim", ruim); t.classList.add("on");
+  $("toastTxt").textContent = msg; t.classList.toggle("ruim", ruim); t.classList.add("on");
+  $("toastIc").setAttribute("d", ruim ? "M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" : "M20 6 9 17l-5-5");
+  t.setAttribute("role", ruim ? "alert" : "status");
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ruim ? 6000 : 3000);
 }
 
@@ -174,7 +176,7 @@ async function carregarLista() {
   try {
     const l = await api("listar");
     if (!l.length) { ul.innerHTML = `<li class="vazio">Nenhum ainda. Escreva um código e clique em Rodar.</li>`; return; }
-    ul.innerHTML = l.map((n) => `<li data-slug="${esc(n.slug)}" class="${n.slug === estado.slug ? "ativo" : ""}"><b>${esc(n.titulo)}</b><small>${chip(n.maquina, n.slug)}${quando(n.ultimaVez)}</small></li>`).join("");
+    ul.innerHTML = l.map((n) => `<li data-slug="${esc(n.slug)}" tabindex="0" role="button" class="${n.slug === estado.slug ? "ativo" : ""}"${n.slug === estado.slug ? ' aria-current="true"' : ""}><b>${esc(n.titulo)}</b><small>${chip(n.maquina, n.slug)}${quando(n.ultimaVez)}</small></li>`).join("");
   } catch (e) {
     ul.innerHTML = `<li class="vazio">${esc(e.message)}</li>`;
   }
@@ -182,6 +184,11 @@ async function carregarLista() {
 $("lista").addEventListener("click", (ev) => {
   const li = ev.target.closest("li[data-slug]");
   if (li) abrir(li.dataset.slug);
+});
+$("lista").addEventListener("keydown", (ev) => {
+  const li = ev.target.closest("li[data-slug]"); if (!li) return;
+  if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); abrir(li.dataset.slug); }
+  else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); (ev.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling)?.focus(); }
 });
 
 // ---------- editor ----------
@@ -256,8 +263,8 @@ $("maquina").addEventListener("click", (e) => { const b = e.target.closest("butt
 
 // ---------- Kaggle ou Colab ----------
 const ROTULOS_MAQ = {
-  kaggle: { NvidiaTeslaT4: ["GPU T4 ×2", "2 × 16 GB"], TpuV5E8: ["TPU v5e-8", "8 núcleos"], Cpu: ["CPU", "sem cota"] },
-  colab: { NvidiaTeslaT4: ["GPU T4", "1 × 15 GB"], TpuV5E8: ["TPU v5e-1", "1 núcleo"], Cpu: ["CPU", "2 vCPU"] },
+  kaggle: { NvidiaTeslaT4: ["GPU T4 ×2", "2 × 16 GB"], TpuV5E8: ["TPU v5e-8", "8 chips"], Cpu: ["CPU", "sem cota"] },
+  colab: { NvidiaTeslaT4: ["GPU T4", "1 × 15 GB"], TpuV5E8: ["TPU v5e-1", "1 chip"], Cpu: ["CPU", "2 vCPU"] },
 };
 function escolherProvedor(v, salvar = true) {
   estado.provedor = v === "colab" ? "colab" : "kaggle";
@@ -332,10 +339,41 @@ async function aplicarModelo(m, perguntar = true) {
   if (m.limite) ajustarLimite(m.maquina, m.limite);
   numerar(); infoSlug(); marcarLista(); guardarRascunho();
 }
-$("menuModelos").innerHTML = MODELOS.map((m, i) => `<button data-i="${i}">${esc(m.nome)}<small>${esc(m.desc)}</small></button>`).join("");
-$("btModelos").addEventListener("click", (e) => { e.stopPropagation(); $("menuModelos").hidden = !$("menuModelos").hidden; });
-$("menuModelos").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { $("menuModelos").hidden = true; aplicarModelo(MODELOS[+b.dataset.i]); } });
-document.addEventListener("click", () => { $("menuModelos").hidden = true; });
+const ROTULO_MAQ = { NvidiaTeslaT4: ["gpu", "GPU"], TpuV5E8: ["tpu", "TPU"], Cpu: ["cpu", "CPU"] };
+$("menuModelos").innerHTML = MODELOS.map((m, i) => {
+  const [c, r] = ROTULO_MAQ[m.maquina] || ["gpu", "GPU"];
+  return `<button role="menuitem" tabindex="-1" data-i="${i}"><span class="item-topo">${esc(m.nome)}<span class="chip ${c}">${r}</span></span><small>${esc(m.desc)}</small></button>`;
+}).join("");
+// menu no padrão de teclado: setas, Home/End, Esc devolve o foco ao botão
+function abrirMenu(foco = 0) {
+  const m = $("menuModelos"), itens = [...m.querySelectorAll("[role=menuitem]")];
+  m.hidden = false; $("btModelos").setAttribute("aria-expanded", "true");
+  requestAnimationFrame(() => m.classList.add("aberto"));
+  itens.at(foco)?.focus();
+}
+function fecharMenu(devolver = false) {
+  const m = $("menuModelos");
+  if (m.hidden) return;
+  m.classList.remove("aberto"); m.hidden = true; $("btModelos").setAttribute("aria-expanded", "false");
+  if (devolver) $("btModelos").focus();
+}
+$("btModelos").addEventListener("click", (e) => { e.stopPropagation(); $("menuModelos").hidden ? abrirMenu() : fecharMenu(); });
+$("btModelos").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); abrirMenu(0); }
+  if (e.key === "ArrowUp") { e.preventDefault(); abrirMenu(-1); }
+});
+$("menuModelos").addEventListener("keydown", (e) => {
+  const itens = [...$("menuModelos").querySelectorAll("[role=menuitem]")], i = itens.indexOf(document.activeElement);
+  const ir = (k) => { e.preventDefault(); itens[(k + itens.length) % itens.length].focus(); };
+  if (e.key === "ArrowDown") ir(i + 1);
+  else if (e.key === "ArrowUp") ir(i - 1);
+  else if (e.key === "Home") ir(0);
+  else if (e.key === "End") ir(-1);
+  else if (e.key === "Escape") { e.preventDefault(); fecharMenu(true); }
+  else if (e.key === "Tab") fecharMenu();
+});
+$("menuModelos").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { fecharMenu(true); aplicarModelo(MODELOS[+b.dataset.i]); } });
+document.addEventListener("click", () => fecharMenu());
 
 // abrir arquivo .py / .ipynb do computador
 $("btArquivo").addEventListener("click", () => $("arquivo").click());
@@ -371,17 +409,18 @@ function shellParaPython(l) {
 // ---------- a máquina virtual ----------
 const MAQ = {
   NvidiaTeslaT4: { id: "kaggle-vm · gpu-t4x2", spec: "4 vCPU · 29 GB RAM · 2× NVIDIA Tesla T4 16 GB", tipo: "gpu", placas: 2, nome: "GPU T4 ×2", vram: 16 },
-  TpuV5E8: { id: "kaggle-vm · tpu-v5e-8", spec: "TPU v5e · 8 núcleos", tipo: "tpu", nome: "TPU v5e-8", nucleos: 8 },
+  TpuV5E8: { id: "kaggle-vm · tpu-v5e-8", spec: "TPU v5e · 8 chips · 128 GB HBM", tipo: "tpu", nome: "TPU v5e-8", nucleos: 8 },
   Cpu: { id: "kaggle-vm · cpu", spec: "4 vCPU · 30 GB RAM", tipo: "cpu", nome: "CPU", vcpu: 4, ram: 30 },
 };
 const MAQ_COLAB = {
   NvidiaTeslaT4: { id: "colab-vm · gpu-t4", spec: "2 vCPU · 12 GB RAM · 1× NVIDIA Tesla T4 15 GB", tipo: "gpu", placas: 1, nome: "GPU T4 do Colab", vram: 15 },
-  TpuV5E8: { id: "colab-vm · tpu-v5e-1", spec: "TPU v5e · 1 núcleo", tipo: "tpu", nome: "TPU v5e-1 do Colab", nucleos: 1 },
+  TpuV5E8: { id: "colab-vm · tpu-v5e-1", spec: "TPU v5e · 1 chip · 16 GB HBM", tipo: "tpu", nome: "TPU v5e-1 do Colab", nucleos: 1 },
   Cpu: { id: "colab-vm · cpu", spec: "2 vCPU · 12 GB RAM", tipo: "cpu", nome: "CPU do Colab", vcpu: 2, ram: 12 },
 };
 const ESTADO_VM = { ENVIADO: "fila", QUEUED: "fila", RUNNING: "ligada", COMPLETE: "concluida", ERROR: "erro", CANCEL_REQUESTED: "erro", CANCEL_ACKNOWLEDGED: "erro" };
 const TEXTO_VM = { desligada: "desligada", fila: "na fila", ligada: "ligada", concluida: "concluída", erro: "erro" };
-const MEDIDAS = [["uso", "Uso"], ["vram", "VRAM"], ["temp", "Temp."], ["pot", "Potência"]];
+const MEDIDAS = [["uso", "Uso"], ["vram", "VRAM (GB)"], ["temp", "Temp."], ["pot", "Potência"]];
+const MEDIDAS_TPU = [["uso", "Uso médio"], ["hbm", "HBM (GB)"], ["ativos", "Chips em uso"], ["pico", "Chip mais carregado"]];
 
 function maqInfo(m, prov = estado.vmProv) { const t = prov === "colab" ? MAQ_COLAB : MAQ; return t[m] || t.NvidiaTeslaT4; }
 
@@ -396,10 +435,10 @@ function montarVM(m, prov = estado.provedor) {
     for (let i = 0; i < q.placas; i++) {
       html += `<div class="slot">
         <div class="slot-rotulo"><span>GPU ${i} · PCIe slot ${i + 1}</span><span id="gpuNome${i}">Tesla T4</span></div>
-        <div class="placa"><div class="placa-corpo">
-          <div class="ventoinha"><div class="pas"></div></div>
-          <div class="placa-nome"><b>TESLA T4</b><small>${q.vram} GB GDDR6 · 70 W</small></div>
-          <div class="ventoinha"><div class="pas"></div></div>
+        <div class="placa" data-i="${i}"><span class="suporte" aria-hidden="true"></span><div class="placa-corpo">
+          ${ventoinhaHTML("gpu" + i)}
+          <div class="placa-nome"><b>TESLA T4</b><small>${q.vram} GB GDDR6 · 70 W</small><span class="carga" aria-hidden="true"><i></i></span></div>
+          ${ventoinhaHTML("gpu" + i)}
         </div></div>
         <div class="medidas">${MEDIDAS.map(([k, r]) => `<div class="med vazio" id="med-${i}-${k}"><span>${r}</span><b>—</b><svg viewBox="0 0 100 20" preserveAspectRatio="none"><polyline points=""/></svg></div>`).join("")}</div>
       </div>`;
@@ -409,27 +448,39 @@ function montarVM(m, prov = estado.provedor) {
     html = `<div class="slot">
       <div class="slot-rotulo"><span>Processador · soquete 0</span><span>${q.vcpu} vCPU · 2.2 GHz</span></div>
       <div class="mobo">
-        <div class="dimms" title="${q.ram} GB de RAM">${Array.from({ length: q.ram > 16 ? 4 : 2 }, (_, k) => `<i style="animation-delay:${(k * 0.2).toFixed(1)}s"></i>`).join("")}<small>RAM</small></div>
+        <div class="dimms" title="${q.ram} GB de RAM">${Array.from({ length: q.ram > 16 ? 4 : 2 }, (_, k) => `<i style="animation-delay:${(k * 0.2).toFixed(1)}s"><b></b></i>`).join("")}<small>${q.ram} GB RAM</small></div>
         <div class="soquete"><div class="cpu-pkg"><div class="ihs">
           <b>vCPU ×${q.vcpu}</b><small>x86-64 · 2.2 GHz</small>
-          <div class="nucleos">${Array.from({ length: q.vcpu }, (_, k) => `<div class="nucleo" style="animation-delay:${(k * 0.17).toFixed(2)}s"></div>`).join("")}</div>
+          <div class="nucleos">${Array.from({ length: q.vcpu }, (_, k) => `<div class="nucleo" style="animation-delay:${(k * 0.17).toFixed(2)}s"><i></i></div>`).join("")}</div>
         </div></div></div>
-        <div class="cooler"><div class="ventoinha"><div class="pas"></div></div><small>CPU FAN</small></div>
+        <div class="cooler">${ventoinhaHTML("cpu")}<small>CPU FAN</small></div>
       </div>
+    </div>`;
+  } else if (q.tipo === "tpu") {
+    // placa da TPU: um chip por núcleo, cada um com a carga (duty cycle) e a memória HBM em uso
+    const n = q.nucleos || 1, col = Math.min(4, n);
+    html = `<div class="slot">
+      <div class="slot-rotulo"><span>Acelerador TPU · ${n} chip${n > 1 ? "s" : ""}</span><span>${q.nome} · 16 GB HBM por chip</span></div>
+      <div class="tpu-placa"><div class="tpu-chips" style="--col:${col}">${Array.from({ length: n }, (_, k) => `<div class="tpu-chip" data-k="${k}" style="animation-delay:${((Math.floor(k / col) + k % col) * 0.14).toFixed(2)}s"><span class="tpu-carga" aria-hidden="true"></span><b>${k}</b><span class="tpu-hbm" aria-hidden="true"><i></i></span></div>`).join("")}</div></div>
+      <div class="medidas">${MEDIDAS_TPU.map(([k, r]) => `<div class="med vazio" id="med-tpu-${k}"><span>${r}</span><b>—</b><svg viewBox="0 0 100 20" preserveAspectRatio="none"><polyline points=""/></svg></div>`).join("")}</div>
     </div>`;
   } else {
     const n = q.nucleos || 4, col = Math.min(4, n);
     html = `<div class="slot">
       <div class="slot-rotulo"><span>${q.tipo === "tpu" ? "Acelerador TPU" : "Processador"}</span><span>${q.nome}</span></div>
-      <div class="chip-placa ${q.tipo}"><div class="nucleos" style="grid-template-columns: repeat(${col}, 26px)">${Array.from({ length: n }, (_, k) => `<div class="nucleo" style="animation-delay:${(k * 0.17).toFixed(2)}s"></div>`).join("")}</div></div>
+      <div class="chip-placa ${q.tipo}"><div class="nucleos" style="grid-template-columns: repeat(${col}, 26px)">${Array.from({ length: n }, (_, k) => `<div class="nucleo" style="animation-delay:${((Math.floor(k / col) + k % col) * 0.14).toFixed(2)}s"></div>`).join("")}</div></div>
     </div>`;
   }
   $("slots").innerHTML = html;
+  $("vm").classList.remove("medindo");
   limparMedidores();
+  animarVentoinhas();
 }
 
 function estadoVM(e) {
-  $("vm").dataset.estado = e;
+  if ($("vm").dataset.estado !== e) $("vm").classList.remove("medindo");
+  $("vm").dataset.estado = e; document.body.dataset.vm = e;
+  ventoinhasPorEstado(e);
   $("vmEstado").textContent = TEXTO_VM[e] || e;
   document.querySelector(".vm-relogio small").textContent = e === "fila" ? "na fila há" : e === "ligada" ? "tempo ligada" : e === "desligada" ? "tempo ligada" : "tempo total";
 }
@@ -473,19 +524,49 @@ function aplicarTelemetria(t, aoVivo = false) {
     };
     const mu = max(uso), mv = max(vram), mt = max(temp), mp = max(pot);
     set("uso", isFinite(mu) ? `${Math.round(mu)}%${sufixo}` : null, uso, 100);
-    set("vram", isFinite(mv) ? `${(mv / 1024).toFixed(1)}/${((g.mem || 15360) / 1024).toFixed(0)} GB` : null, vram, g.mem || null);
+    set("vram", isFinite(mv) ? `${(mv / 1024).toFixed(1)}/${((g.mem || 15360) / 1024).toFixed(0)}` : null, vram, g.mem || null);
     set("temp", isFinite(mt) ? `${Math.round(mt)} °C` : null, temp, 95);
     set("pot", isFinite(mp) ? `${Math.round(mp)} W` : null, pot, 75);
     const mUso = media(uso);
-    if (mUso != null) $(`med-${i}-uso`).title = `média ${Math.round(mUso)}%`;
+    if (mUso != null && $(`med-${i}-uso`)) $(`med-${i}-uso`).title = `média ${Math.round(mUso)}%`;
+    cargaGPU(i, aoVivo ? mu : (mUso ?? mu), mt, aoVivo);
   });
   const cpu = aoVivo ? ultimo(a.map((x) => x[1])) : media(a.map((x) => x[1])), ram = max(a.map((x) => x[2]));
   if (cpu != null && isFinite(cpu)) { $("medCPU").querySelector("b").textContent = `${Math.round(cpu)}%${aoVivo ? "" : " méd"}`; $("medCPU").querySelector("i").style.width = Math.min(100, cpu) + "%"; }
   if (isFinite(ram) && t.ram) { $("medRAM").querySelector("b").textContent = `${ram.toFixed(1)}/${Math.round(t.ram)} GB`; $("medRAM").querySelector("i").style.width = Math.min(100, ram / t.ram * 100) + "%"; }
+  cargaCPU(cpu, ram, t.ram, aoVivo);
+  if (t.tpus && t.tpus.n) aplicarTPU(t, max, media, aoVivo, sufixo);
   const dur = a.length ? a[a.length - 1][0] : 0;
-  const semGPU = maqInfo(estado.vmMaq).tipo === "gpu" && !(t.gpus || []).length;
-  if (aoVivo) { $("vmNota").textContent = semGPU ? "Ao vivo · nenhuma GPU detectada até agora." : `Ao vivo · atualiza a cada 9 s · ${fmtDur(dur)} de execução`; return; }
-  $("vmNota").textContent = semGPU ? "Nenhuma GPU foi detectada nessa execução." : `Medido a cada 3 s durante ${fmtDur(dur)} de execução (máximos; passe o mouse para a média).`;
+  const tipo = maqInfo(estado.vmMaq).tipo;
+  const semGPU = tipo === "gpu" && !(t.gpus || []).length;
+  const semTPU = tipo === "tpu" && !(t.tpus && t.tpus.n);
+  if (aoVivo) { $("vmNota").textContent = semGPU ? "Ao vivo · nenhuma GPU detectada até agora." : semTPU ? `Ao vivo · ${fmtDur(dur)} · a TPU aparece quando o código começar a usá-la.` : `Ao vivo · atualiza a cada 9 s · ${fmtDur(dur)} de execução`; return; }
+  $("vmNota").textContent = semGPU ? "Nenhuma GPU foi detectada nessa execução." : semTPU ? "O código não chegou a usar a TPU (ou ela não informou as medidas)." : `Medido a cada 3 s durante ${fmtDur(dur)} de execução (máximos; passe o mouse para a média).`;
+}
+
+// TPU: uso (duty cycle) e HBM por chip, vindos do runtime da TPU (libtpu) pela linha do medidor
+function aplicarTPU(t, max, media, aoVivo, sufixo) {
+  const a = t.a, n = t.tpus.n, hbmTot = t.tpus.hbm || 16;
+  const chip = (k, j) => a.map((x) => (x[4] && x[4][k] && x[4][k][j] != null ? x[4][k][j] : null));
+  const usoMedio = a.map((x) => (x[4] && x[4].length ? x[4].reduce((s, c) => s + (c[0] || 0), 0) / x[4].length : null));
+  const hbmSoma = a.map((x) => (x[4] && x[4].length ? x[4].reduce((s, c) => s + (c[1] || 0), 0) : null));
+  const ativos = a.map((x) => (x[4] && x[4].length ? x[4].filter((c) => (c[0] || 0) >= 5).length : null));
+  const porChip = Array.from({ length: n }, (_, k) => {
+    const u = chip(k, 0), h = chip(k, 1);
+    return [aoVivo ? max(u) : media(u), max(h)];
+  });
+  const set = (k, txt, valores, escala) => {
+    const el = $("med-tpu-" + k); if (!el) return;
+    el.classList.toggle("vazio", txt == null); el.querySelector("b").textContent = txt ?? "—";
+    spark(el.querySelector("svg"), valores, escala);
+  };
+  const mu = max(usoMedio), mh = max(hbmSoma), ma = max(ativos);
+  set("uso", isFinite(mu) ? `${Math.round(mu)}%${sufixo}` : null, usoMedio, 100);
+  set("hbm", isFinite(mh) ? `${mh.toFixed(1)}/${Math.round(hbmTot * n)}` : null, hbmSoma, hbmTot * n);
+  set("ativos", isFinite(ma) ? `${ma} de ${n}` : null, ativos, n);
+  const pico = porChip.reduce((m, c, k) => (c[0] != null && isFinite(c[0]) && (m < 0 || c[0] > porChip[m][0]) ? k : m), -1);
+  set("pico", pico >= 0 ? `chip ${pico} · ${Math.round(porChip[pico][0])}%` : null, chip(Math.max(0, pico), 0), 100);
+  cargaTPU(porChip, hbmTot, aoVivo);
 }
 
 // ---------- ao vivo ----------
@@ -498,7 +579,7 @@ function ruidoKaggle(l) { return l.includes("[NbConvertApp]") || (l.includes("Sy
 function ligarVivo(slug) {
   if (vivo.slug === slug) return;
   desligarVivo();
-  Object.assign(vivo, { slug, vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, div: null });
+  Object.assign(vivo, { slug, vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, tpus: null, div: null });
   const f = new EventSource(`/vivo/${encodeURIComponent(slug)}?k=${encodeURIComponent(chave)}`);
   vivo.fonte = f;
   f.addEventListener("pronto", () => { if (!vivo.div) termLinha("kaggolab", "conectado ao console da máquina"); });
@@ -525,9 +606,10 @@ function linhaVivo(l, canal) {
       const v = JSON.parse(l.slice(i + MARCA_VIVO.length));
       if (v.n && v.n.length) vivo.gpus = v.n;
       if (v.rt) vivo.ram = v.rt;
-      vivo.serie.push([v.t, v.c, v.r, v.g || []]);
+      if (v.tn) vivo.tpus = v.tn;
+      vivo.serie.push([v.t, v.c, v.r, v.g || [], v.tp || null]);
       if (vivo.serie.length > 400) vivo.serie.shift();
-      aplicarTelemetria({ gpus: vivo.gpus, a: vivo.serie, ram: vivo.ram }, true);
+      aplicarTelemetria({ gpus: vivo.gpus, a: vivo.serie, ram: vivo.ram, tpus: vivo.tpus }, true);
     } catch { /* amostra quebrada: ignora */ }
     return;
   }
@@ -541,13 +623,15 @@ function linhaVivo(l, canal) {
     term.querySelector(".cursor")?.remove();
     term.appendChild(vivo.div);
   }
-  const perto = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+  const perto = noFimTerm();
   const s = document.createElement("span");
-  if (canal === "stderr") s.className = "err";
+  if (/^(Traceback|\w*(Error|Exception)\b)|^\s*File ".+", line \d+/.test(l)) s.className = "falha";
+  else if (/warn(ing)?\b/i.test(l)) s.className = "aviso";
+  else if (canal === "stderr") s.className = "err";
   s.textContent = l + "\n";
   vivo.div.appendChild(s);
   while (vivo.div.childNodes.length > 3000) vivo.div.firstChild.remove();
-  if (perto) term.scrollTop = term.scrollHeight; // só rola sozinho se a pessoa não subiu para ler
+  rolarTerm(perto); // só rola sozinho se a pessoa não subiu para ler
 }
 
 // ---------- dados do Kaggle (anexos) ----------
@@ -573,24 +657,30 @@ function hora() {
   const s = Math.max(0, Math.floor((Date.now() - (estado.inicio || Date.now())) / 1000));
   return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 }
-function termLimpar() { $("term").innerHTML = ""; }
+function termLimpar() { $("term").innerHTML = ""; $("btNovas").hidden = true; }
+// segue a saída só se a pessoa estiver no fim; se ela subiu para ler, avisa que chegou coisa nova
+function noFimTerm() { const t = $("term"); return t.scrollHeight - t.scrollTop - t.clientHeight < 40; }
+function rolarTerm(estavaNoFim) {
+  const t = $("term");
+  if (estavaNoFim) { t.scrollTop = t.scrollHeight; $("btNovas").hidden = true; } else $("btNovas").hidden = false;
+}
 function termLinha(fonte, texto, cls = "") {
-  const term = $("term");
+  const term = $("term"), fim = noFimTerm();
   term.querySelector(".cursor")?.remove();
   const d = document.createElement("div");
   d.className = cls;
-  d.innerHTML = `<span class="t">[${hora()}]</span> <span class="src-${fonte}">${fonte} ▸</span> ${esc(texto)}`;
+  d.innerHTML = `<span class="t">${hora()}</span> <span class="tag src-${fonte}">${fonte}</span> ${esc(texto)}`;
   term.appendChild(d);
   if (estado.acompanhando) term.insertAdjacentHTML("beforeend", `<span class="cursor"></span>`);
-  term.scrollTop = term.scrollHeight;
+  rolarTerm(fim || fonte === "kaggolab");
 }
 function termSaida(txt) {
-  const term = $("term");
+  const term = $("term"), fim = noFimTerm();
   term.querySelector(".cursor")?.remove();
   const d = document.createElement("div");
   d.className = "saida"; d.textContent = txt.replace(/\n+$/, "");
   term.appendChild(d);
-  term.scrollTop = term.scrollHeight;
+  rolarTerm(fim);
 }
 function termInicial() {
   termLimpar();
@@ -635,7 +725,7 @@ async function rodarAgora() {
   if (estado.acompanhando && estado.acompanhando === alvo) {
     toast("Essa máquina já está ligada com esse trabalho. Espere terminar.", true); return;
   }
-  const bt = $("btRodar"); const POWER_HTML = bt.innerHTML; bt.disabled = true; bt.textContent = "Enviando…";
+  const bt = $("btRodar"); const POWER_HTML = bt.innerHTML; bt.disabled = true; bt.classList.add("ocupado"); bt.innerHTML = `<span class="giro" aria-hidden="true"></span> Enviando…`;
   try {
     const colab = estado.provedor === "colab";
     if (colab && !(estado.colab && estado.colab.logado)) { await carregarColab(); if (!estado.colab?.logado) { abrirColab(); throw new Error("Entre com a sua conta Google para rodar no Colab."); } }
@@ -662,7 +752,7 @@ async function rodarAgora() {
     toast(e.message, true);
     if (e.linha) irParaLinha(e.linha);
   }
-  finally { bt.disabled = false; bt.innerHTML = POWER_HTML; }
+  finally { bt.disabled = false; bt.classList.remove("ocupado"); bt.innerHTML = POWER_HTML; }
 }
 $("btRodar").addEventListener("click", rodarAgora);
 document.addEventListener("keydown", (e) => {
@@ -850,7 +940,10 @@ async function carregarColab() {
   try { estado.colab = await api("colab"); } catch (e) { estado.colab = { erro: e.message }; }
   const c = estado.colab, b = $("btColab");
   b.classList.toggle("logado", !!c.logado);
-  $("colabTxt").textContent = c.logado ? "Colab · " + (c.email || "conectado") : c.instalado === false ? "Colab indisponível" : "Entrar no Colab";
+  // só o nome da conta (antes do @) cabe no topo; o e-mail inteiro fica na dica
+  const conta = (c.email || "").split("@")[0];
+  $("colabTxt").textContent = c.logado ? (conta || "conectado") : c.instalado === false ? "Colab indisponível" : "Entrar no Colab";
+  $("btColab").title = c.logado ? `Colab conectado: ${c.email || "conta Google"}` : "Conta Google usada no Colab";
   b.title = c.logado ? "Conta Google usada no Colab: " + (c.email || "") : c.erro || "Entrar com a conta Google para rodar no Colab";
 }
 function abrirColab() {
