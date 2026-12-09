@@ -5,7 +5,7 @@
     "description": "Kaggolab", "minimum-os": "win10", "execution-level": "as invoker",
     "dpi-awareness": "per monitor v2", "use-common-controls-v6": true } } },
   "RT_VERSION": { "#1": { "0000": {
-    "fixed": { "file_version": "1.4.1.0", "product_version": "1.4.1.0" },
-    "info": { "0416": { "FileDescription": "Kaggolab — Kaggle e Colab num app só", "FileVersion": "1.4.1",
-      "InternalName": "Kaggolab", "OriginalFilename": "Kaggolab.exe", "ProductName": "Kaggolab", "ProductVersion": "1.4.1" } } } } }
+    "fixed": { "file_version": "1.4.2.0", "product_version": "1.4.2.0" },
+    "info": { "0416": { "FileDescription": "Kaggolab — Kaggle e Colab num app só", "FileVersion": "1.4.2",
+      "InternalName": "Kaggolab", "OriginalFilename": "Kaggolab.exe", "ProductName": "Kaggolab", "ProductVersion": "1.4.2" } } } } }
 }

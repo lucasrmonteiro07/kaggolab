@@ -49,6 +49,51 @@ if torch.cuda.is_available():
 
 open("/kaggle/working/resultado.txt", "w").write("GPU ok\\n" if torch.cuda.is_available() else "sem GPU\\n")
 ` },
+  { nome: "Teste de CPU", desc: "Mostra processador, núcleos, RAM e disco e mede a velocidade", titulo: "teste de cpu", maquina: "Cpu", limite: 1,
+    codigo: `import os, platform, shutil, subprocess, time
+import numpy as np
+
+def linha(rotulo, valor):
+    print(f"{rotulo:<14} {valor}")
+
+modelo = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), platform.processor())
+mem = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+disco = shutil.disk_usage("/kaggle/working")
+
+linha("Processador", modelo)
+linha("Núcleos", f"{os.cpu_count()} (vCPU)")
+linha("RAM", f"{mem['MemTotal'] / 1e6:.1f} GB no total, {mem['MemAvailable'] / 1e6:.1f} GB livres")
+linha("Disco", f"{disco.total / 1e9:.0f} GB no total, {disco.free / 1e9:.0f} GB livres")
+linha("Sistema", f"{platform.platform()} · Python {platform.python_version()}")
+UTEIS = ("Architecture", "Thread(s) per core", "Core(s) per socket", "Socket(s)", "L3 cache", "Hypervisor vendor")
+for l in subprocess.run(["lscpu"], capture_output=True, text=True).stdout.splitlines():
+    if l.startswith(UTEIS):
+        print("  " + " ".join(l.split()))
+avx = [f for f in ("avx2", "avx512f", "amx_tile") if f" {f} " in open("/proc/cpuinfo").read()]
+linha("Instruções", ", ".join(avx) or "sem AVX2")
+print()
+
+# um núcleo: laço em Python puro
+t = time.time(); x = 0
+for i in range(20_000_000):
+    x += i
+um = 20 / (time.time() - t)
+linha("Um núcleo", f"{um:.1f} milhões de somas por segundo (Python puro)")
+
+# todos os núcleos: multiplicação de matrizes FP32 com NumPy
+n = 4096
+a = np.random.rand(n, n).astype(np.float32)
+a @ a  # aquece
+t = time.time()
+for _ in range(5):
+    a @ a
+gflops = 5 * 2 * n**3 / (time.time() - t) / 1e9
+linha("Todos núcleos", f"{gflops:.0f} GFLOPS (matrizes FP32, NumPy)")
+
+open("/kaggle/working/resultado_cpu.txt", "w").write(
+    f"{modelo}\\n{os.cpu_count()} vCPU · {mem['MemTotal'] / 1e6:.1f} GB RAM\\n"
+    f"um núcleo: {um:.1f} M somas/s · todos: {gflops:.0f} GFLOPS\\n")
+` },
   { nome: "Vídeo com IA (Wan 2.1)", desc: "Vídeo curto a partir de texto, um por placa nas 2 GPUs", titulo: "video com ia", maquina: "NvidiaTeslaT4", limite: 3,
     arquivo: "modelos/video_wan.py", menor: "modelos/video_cpu.py" },
   { nome: "Vídeo com IA (LTX-Video)", desc: "O mais rápido na GPU: 2 vídeos de ~2 s, prompts longos em inglês", titulo: "video ltx", maquina: "NvidiaTeslaT4", limite: 3,
