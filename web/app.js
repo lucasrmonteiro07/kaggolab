@@ -26,9 +26,12 @@ function toast(msg, ruim = false) {
 // ---------- modelos ----------
 const MODELOS = [
   { nome: "Teste de GPU", desc: "Mostra as placas, a memória e mede a velocidade", titulo: "teste de gpu", maquina: "NvidiaTeslaT4", limite: 1,
-    codigo: `import subprocess, time, torch
+    codigo: `import shutil, subprocess, time, torch
 
-print(subprocess.run(["nvidia-smi"], capture_output=True, text=True).stdout)
+if shutil.which("nvidia-smi"):
+    print(subprocess.run(["nvidia-smi"], capture_output=True, text=True).stdout)
+else:
+    print("Esta máquina não tem GPU (nvidia-smi não existe). Escolha uma GPU antes de rodar este teste.")
 print("PyTorch", torch.__version__, "| CUDA:", torch.cuda.is_available(), "| placas:", torch.cuda.device_count())
 
 for i in range(torch.cuda.device_count()):
@@ -44,7 +47,7 @@ if torch.cuda.is_available():
     tflops = 20 * 2 * 8192**3 / (time.time() - t) / 1e12
     print(f"Multiplicação de matrizes FP16: {tflops:.1f} TFLOPS")
 
-open("/kaggle/working/resultado.txt", "w").write("GPU ok\\n")
+open("/kaggle/working/resultado.txt", "w").write("GPU ok\\n" if torch.cuda.is_available() else "sem GPU\\n")
 ` },
   { nome: "Vídeo com IA (Wan 2.1)", desc: "Vídeo curto a partir de texto, um por placa nas 2 GPUs", titulo: "video com ia", maquina: "NvidiaTeslaT4", limite: 3,
     arquivo: "modelos/video_wan.py", menor: "modelos/video_cpu.py" },
@@ -307,7 +310,7 @@ function restaurarRascunho() {
   if (!r) { escolherProvedor("kaggle", false); aplicarModelo(MODELOS[0], false); return; }
   estado.slug = r.slug || "";
   escolherProvedor(r.provedor || provDe(r.slug), false);
-  $("nome").value = r.nome || ""; ta.value = r.codigo || "";
+  $("nome").value = r.nome || ""; ta.value = modeloAtual(r.codigo || "");
   $("internet").checked = r.internet !== false; $("limite").value = r.limite || "12";
   $("anexos").value = r.anexos || ""; infoAnexos();
   $("planoB").checked = r.planoB !== false; if (r.planoBMin) $("planoBMin").value = r.planoBMin;
@@ -697,7 +700,7 @@ async function abrir(slug) {
     const n = await api("abrir", { slug });
     estado.slug = n.slug;
     escolherProvedor(provDe(n.slug), false);
-    $("nome").value = n.titulo; ta.value = n.codigo || "";
+    $("nome").value = n.titulo; ta.value = modeloAtual(n.codigo || "");
     const m = MAQ[n.maquina] ? n.maquina : (/^tpu/i.test(n.maquina) ? "TpuV5E8" : n.maquina === "Cpu" ? "Cpu" : "NvidiaTeslaT4");
     escolherMaquina(m);
     if (!ehColab(n.slug)) $("internet").checked = n.internet;
@@ -724,6 +727,13 @@ async function rodarAgora() {
   const alvo = estado.provedor === "colab" ? (ehColab(estado.slug) ? estado.slug : "colab-" + slugDe(nome)) : (!ehColab(estado.slug) && estado.slug) || slugDe(nome);
   if (estado.acompanhando && estado.acompanhando === alvo) {
     toast("Essa máquina já está ligada com esse trabalho. Espere terminar.", true); return;
+  }
+  if (estado.maquina === "Cpu" && PEDE_GPU.test(ta.value)) {
+    const r = await escolha("Este código pede uma GPU",
+      "A máquina escolhida é a CPU, que não tem placa de vídeo: comandos como nvidia-smi e .cuda vão falhar. Quer rodar numa GPU?",
+      [["nao", "Cancelar"], ["cpu", "Rodar na CPU mesmo"], ["gpu", "Usar a GPU T4", "primario"]]);
+    if (r === "gpu") escolherMaquina("NvidiaTeslaT4");
+    else if (r !== "cpu") return;
   }
   const bt = $("btRodar"); const POWER_HTML = bt.innerHTML; bt.disabled = true; bt.classList.add("ocupado"); bt.innerHTML = `<span class="giro" aria-hidden="true"></span> Enviando…`;
   try {
@@ -913,6 +923,29 @@ $("btApagar").addEventListener("click", async () => {
     carregarLista();
   } catch (e) { toast(e.message, true); }
 });
+
+// o "Teste de GPU" antigo (sem checar se há placa) volta do rascunho ou do Kaggle: troca pelo atual,
+// que roda também na CPU. Só troca se o começo do código for exatamente o do modelo antigo.
+const TESTE_ANTIGO = 'import subprocess, time, torch\n\nprint(subprocess.run(["nvidia-smi"], capture_output=True, text=True).stdout)\n';
+function modeloAtual(codigo) {
+  if (!codigo.startsWith(TESTE_ANTIGO)) return codigo;
+  const novo = MODELOS[0].codigo;
+  return novo.slice(0, novo.indexOf("print(\"PyTorch\"")) + codigo.slice(codigo.indexOf("print(\"PyTorch\""));
+}
+
+// o código usa a GPU de um jeito que quebra na CPU
+const PEDE_GPU = /nvidia-smi|\.cuda\(|device\s*=\s*["']cuda|\.to\(\s*["']cuda|torch\.cuda\.synchronize|\bcupy\b|\bcudf\b/;
+
+// diálogo com botões à escolha; devolve o valor do botão (ou "" se fechar com Esc)
+function escolha(titulo, texto, botoes) {
+  return new Promise((ok) => {
+    const d = $("dlgConfirma"), menu = d.querySelector("menu"), original = menu.innerHTML;
+    menu.replaceChildren(...botoes.map(([v, rot, cls]) => { const b = document.createElement("button"); b.value = v; b.textContent = rot; if (cls) b.className = cls; return b; }));
+    $("confTitulo").textContent = titulo; $("confTexto").textContent = texto;
+    d.returnValue = ""; d.showModal(); menu.lastElementChild.focus();
+    d.addEventListener("close", () => { menu.innerHTML = original; ok(d.returnValue); }, { once: true });
+  });
+}
 
 function confirmar(titulo, texto) {
   return new Promise((ok) => {
