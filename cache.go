@@ -54,6 +54,8 @@ def _kgl_cache(CFG):
         p = os.path.abspath(os.path.expanduser(p))
         if p not in PASTAS and not any(p.startswith(q + os.sep) for q in PASTAS):
             PASTAS.append(p)
+    # token do Hugging Face (login() grava na mesma pasta dos modelos): nunca vai para a saída nem volta dela
+    SEGREDOS = ("token", "stored_tokens")
     ENT, SAI = "/kaggle/input", "/kaggle/working/" + "` + pastaCache + `"
     def gb(n):
         return f"{n / 1e9:.1f} GB"
@@ -70,7 +72,7 @@ def _kgl_cache(CFG):
             if m.get("id") == C["id"]:
                 base = raiz
                 break
-    RESTAURADOS = {}
+    RESTAURADOS, LIMPAR = {}, False
     if base:
         import time
         from concurrent.futures import ThreadPoolExecutor
@@ -82,6 +84,9 @@ def _kgl_cache(CFG):
                 destino = os.path.join(pasta, os.path.relpath(raiz, orig))
                 os.makedirs(destino, exist_ok=True)
                 for a in arqs:
+                    if a in SEGREDOS:
+                        LIMPAR = True  # guardado por uma versão antiga do app: grava de novo, sem ele
+                        continue
                     d = os.path.join(destino, a)
                     if not os.path.lexists(d):
                         copias.append((os.path.join(raiz, a), d))
@@ -109,7 +114,7 @@ def _kgl_cache(CFG):
         for pasta in PASTAS:
             for raiz, dirs, arqs in os.walk(pasta):
                 for a in arqs:
-                    if a.endswith((".incomplete", ".lock")):
+                    if a in SEGREDOS or a.endswith((".incomplete", ".lock")):
                         continue
                     p = os.path.join(raiz, a)
                     rel = os.path.relpath(p, pasta)
@@ -120,7 +125,7 @@ def _kgl_cache(CFG):
                         itens.append((p, pasta, rel, tam))
                         if p not in FORA and RESTAURADOS.get(p) != tam:
                             novos += tam
-        if novos < 10e6:  # nada novo (ou só arquivinhos de controle): o que está guardado continua valendo
+        if novos < 10e6 and not LIMPAR:  # nada novo (ou só arquivinhos de controle): o que está guardado continua valendo
             return
         usado = 0
         for raiz, dirs, arqs in os.walk("/kaggle/working"):

@@ -21,7 +21,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +33,12 @@ func ehColab(slug string) bool { return strings.HasPrefix(slug, prefixoColab) }
 
 // ---------- a linha de comando ----------
 
+var colabFixo string // só para os testes
+
 func colabExe() string {
+	if colabFixo != "" {
+		return colabFixo
+	}
 	if p, err := exec.LookPath("colab"); err == nil {
 		return p
 	}
@@ -60,12 +64,17 @@ func comandoColab(ctx context.Context, args ...string) (*exec.Cmd, error) {
 
 // colabSimples roda um comando curto sem entrada (sem login salvo, o colab pede o código e falha no EOF).
 func colabSimples(timeout time.Duration, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return colabCtx(context.Background(), timeout, args...)
+}
+
+func colabCtx(pai context.Context, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(pai, timeout)
 	defer cancel()
 	cmd, err := comandoColab(ctx, args...)
 	if err != nil {
 		return "", err
 	}
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	s := string(out)
 	if strings.Contains(s, "Enter the authorization code") {
@@ -116,7 +125,11 @@ func estadoColab() EstadoColab {
 		if errors.Is(err, errSemLoginColab) {
 			return EstadoColab{Instalado: true}
 		}
-		return EstadoColab{Instalado: true, Erro: ultimasLinhas(out, 3)}
+		falha := ultimasLinhas(out, 3)
+		if falha == "" { // sem texto, a página entenderia "sem login"
+			falha = err.Error()
+		}
+		return EstadoColab{Instalado: true, Erro: falha}
 	}
 	email := reEmail.FindString(out)
 	muLogado.Lock()
@@ -246,60 +259,40 @@ type trabalhoColab struct {
 	Quando   time.Time `json:"quando"`
 	Status   string    `json:"status"`
 	Falha    string    `json:"falha,omitempty"`
+	Aviso    string    `json:"aviso,omitempty"` // terminou, mas algo precisa de atenção
 	Internet bool      `json:"internet"`
 
-	mu      sync.Mutex
-	eventos []eventoVivo
-	aviso   chan struct{} // fechado e trocado a cada evento novo
-	parar   context.CancelFunc
+	Sessao     string   `json:"sessao,omitempty"` // a máquina em uso
+	DonoPID    int      `json:"donoPid,omitempty"`
+	DonoInicio int64    `json:"donoInicio,omitempty"` // o Windows reaproveita PIDs: o horário de início diz se é o mesmo
+	Desligar   []string `json:"desligar,omitempty"`   // sessões que podem ter ficado ligadas
+	Listado    bool     `json:"listado,omitempty"`    // Arquivos vale (trabalhos antigos não tinham a lista)
+	Arquivos   []string `json:"arquivos,omitempty"`   // o que veio nesta execução
+
+	Abertas map[string]time.Time `json:"abertas,omitempty"` // das de Desligar, as que o Colab talvez ainda não tenha entregado, e quando foram pedidas
+
+	mu        sync.Mutex
+	eventos   []eventoVivo
+	aviso     chan struct{} // fechado e trocado a cada evento novo
+	parar     context.CancelFunc
+	meu       bool // rodando neste processo
+	cancelado bool
+	fechando  bool // cancelado porque o app está fechando, não pela pessoa
+	fase      string
+	fim       chan struct{} // fechado quando a máquina já foi desligada e o resultado está gravado
 }
 
 var (
-	muTrab    sync.Mutex
-	trabalhos = map[string]*trabalhoColab{}
-	indiceOk  bool
+	muTrab     sync.Mutex
+	trabalhos  = map[string]*trabalhoColab{}
+	encerrando bool // a janela está fechando: não aceita trabalho novo (protegido por muTrab)
 )
 
+// arquivoIndice tem nome novo desde a 1.5.2: a 1.5.1, se ainda estiver aberta, regrava o colab.json inteiro e
+// apagaria as sessões e os donos.
 func arquivoIndice() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".kaggolab", "colab.json")
-}
-
-// carregarIndice lê o histórico dos trabalhos do Colab (uma vez por processo). Chamar com muTrab travado.
-func carregarIndice() {
-	if indiceOk {
-		return
-	}
-	indiceOk = true
-	b, err := os.ReadFile(arquivoIndice())
-	if err != nil {
-		return
-	}
-	var l []*trabalhoColab
-	if json.Unmarshal(b, &l) != nil {
-		return
-	}
-	for _, t := range l {
-		if t.Status == "QUEUED" || t.Status == "RUNNING" {
-			t.Status, t.Falha = "ERROR", "o app foi fechado durante a execução"
-		}
-		trabalhos[t.Slug] = t
-	}
-}
-
-// salvarIndice grava o histórico. Chamar com muTrab travado.
-func salvarIndice() {
-	l := make([]*trabalhoColab, 0, len(trabalhos))
-	for _, t := range trabalhos {
-		t.mu.Lock()
-		c := &trabalhoColab{Slug: t.Slug, Titulo: t.Titulo, Maquina: t.Maquina, Codigo: t.Codigo, Quando: t.Quando, Status: t.Status, Falha: t.Falha, Internet: t.Internet}
-		t.mu.Unlock()
-		l = append(l, c)
-	}
-	sort.Slice(l, func(i, j int) bool { return l[i].Quando.After(l[j].Quando) })
-	b, _ := json.MarshalIndent(l, "", "  ")
-	_ = os.MkdirAll(filepath.Dir(arquivoIndice()), 0o700)
-	_ = os.WriteFile(arquivoIndice(), b, 0o600)
+	return filepath.Join(home, ".kaggolab", "colab-2.json")
 }
 
 func acharTrabalho(slug string) *trabalhoColab {
@@ -312,24 +305,21 @@ func acharTrabalho(slug string) *trabalhoColab {
 func (t *trabalhoColab) emitir(stream, txt string) {
 	t.mu.Lock()
 	t.eventos = append(t.eventos, eventoVivo{stream, txt})
-	if t.aviso != nil {
-		close(t.aviso)
-	}
-	t.aviso = make(chan struct{})
+	t.avisar()
 	t.mu.Unlock()
 }
 
-func (t *trabalhoColab) mudar(status, falha string) {
-	t.mu.Lock()
-	t.Status, t.Falha = status, falha
+func (t *trabalhoColab) avisar() { // com t.mu travado
 	if t.aviso != nil {
 		close(t.aviso)
 	}
 	t.aviso = make(chan struct{})
+}
+
+func (t *trabalhoColab) mudarFase(fase string) {
+	t.mu.Lock()
+	t.fase = fase
 	t.mu.Unlock()
-	muTrab.Lock()
-	salvarIndice()
-	muTrab.Unlock()
 }
 
 func (t *trabalhoColab) logTexto() string {
@@ -379,29 +369,32 @@ func rodarColab(p Pedido) (Enviado, error) {
 	}
 	muTrab.Lock()
 	carregarIndice()
+	if encerrando {
+		muTrab.Unlock()
+		return Enviado{}, errors.New("O app está fechando e não aceita trabalhos novos no Colab.")
+	}
+	var desligar []string
+	var abertas map[string]time.Time
 	if v := trabalhos[slug]; v != nil {
-		v.mu.Lock()
-		ocupado := v.Status == "QUEUED" || v.Status == "RUNNING"
-		v.mu.Unlock()
-		if ocupado {
+		if v.ativo() {
 			muTrab.Unlock()
 			return Enviado{}, errors.New("Esse trabalho já está rodando no Colab. Espere terminar ou desligue a máquina.")
 		}
+		desligar, abertas = v.Desligar, v.Abertas
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	if p.HorasMax > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(p.HorasMax*float64(time.Hour)))
-	}
-	t := &trabalhoColab{Slug: slug, Titulo: p.Titulo, Maquina: p.Maquina, Codigo: p.Codigo, Quando: time.Now(), Status: "QUEUED", Internet: true, parar: cancel, aviso: make(chan struct{})}
-	trabalhos[slug] = t
-	salvarIndice()
+	t := &trabalhoColab{Slug: slug, Titulo: p.Titulo, Maquina: p.Maquina, Codigo: p.Codigo, Quando: time.Now(), Status: "QUEUED", Internet: true,
+		Sessao: "kgl-" + aleatorio(3), DonoPID: os.Getpid(), DonoInicio: meuInicio(), Desligar: desligar, Abertas: abertas, Listado: true,
+		parar: cancel, aviso: make(chan struct{}), meu: true, fim: make(chan struct{})}
+	mudarIndice(func() { trabalhos[slug] = t })
+	_ = os.Remove(filepath.Join(pastaDownloads(slug), arquivoConsole)) // o console da execução anterior não vale para esta
 	muTrab.Unlock()
-	go executarColab(ctx, t)
+	go executarColab(ctx, t, time.Duration(p.HorasMax*float64(time.Hour)))
 	aviso := ""
 	if !p.Internet {
 		aviso = "No Colab a máquina sempre tem internet."
 	}
-	return Enviado{Slug: slug, Versao: 1, Aviso: aviso}, nil
+	return Enviado{Titulo: p.Titulo, Slug: slug, Versao: 1, Aviso: aviso}, nil
 }
 
 // wrapperColab: roda o código do usuário no kernel com a mesma pasta de saída do Kaggle (/kaggle/working, para
@@ -433,62 +426,175 @@ finally:
 `
 }
 
-func executarColab(ctx context.Context, t *trabalhoColab) {
+var (
+	esperaRede    = 5 * time.Minute // a conexão caiu: quanto esperar para recuperar os arquivos
+	esperaParcial = time.Minute     // idem, quando acabou o tempo do trabalho
+
+	tempoPedido = 10 * time.Minute // quanto esperar o Colab entregar a máquina
+)
+
+// executarColab cuida do trabalho do começo ao fim. ctx só é cancelado quando a pessoa manda parar (ou fecha o app).
+func executarColab(ctx context.Context, t *trabalhoColab, limite time.Duration) {
+	defer close(t.fim)
 	defer t.parar()
-	sessao := "kgl-" + aleatorio(3)
+	sessao := t.Sessao
+	go t.vigiarParada(ctx, sessao)
+	pedidoCortado := false // o pedido da máquina foi interrompido: o Colab pode tê-la criado sem o app saber
 	dest := pastaDownloads(t.Slug)
 	_ = os.MkdirAll(dest, 0o755)
-	falhar := func(msg string) {
-		t.emitir("stderr", "[kaggolab] "+msg+"\n")
-		t.mudar("ERROR", msg)
-		_ = os.WriteFile(filepath.Join(dest, "log.txt"), []byte(t.logTexto()), 0o644)
+	// terminar grava o resultado. A máquina é desligada antes: quando a tela mostra "terminou", ela já não gasta cota.
+	terminar := func(ligada bool, status, falha, aviso string, vieram []string) {
+		if ctx.Err() != nil && status != "COMPLETE" {
+			status, falha = "CANCEL_ACKNOWLEDGED", "execução interrompida"
+			t.mu.Lock()
+			if t.fechando {
+				falha = "o app foi fechado durante a execução"
+			}
+			t.mu.Unlock()
+		}
+		ficou := false
+		if ligada {
+			t.mudarFase("desligando a máquina")
+			if achou, err := desligarMaquina(sessao); err != nil {
+				ficou = true
+				t.emitir("stderr", "[kaggolab] "+avisoLigada(sessao)+"\n")
+				if aviso != "" {
+					t.emitir("stderr", "[kaggolab] "+aviso+"\n")
+				}
+				aviso = avisoLigada(sessao)
+			} else if pedidoCortado && !achou {
+				aviso = avisoTalvezLigada
+			} else {
+				t.emitir("stderr", "[kaggolab] a máquina foi desligada\n")
+			}
+		}
+		if falha != "" {
+			t.emitir("stderr", "[kaggolab] "+falha+"\n")
+		}
+		_ = os.WriteFile(filepath.Join(dest, arquivoConsole), []byte(semMarcasColab(t.logTexto())), 0o644)
+		muTrab.Lock()
+		mudarIndice(func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			t.Status, t.Falha, t.Aviso, t.fase = status, falha, aviso, ""
+			t.Listado, t.Arquivos = true, vieram
+			if ficou {
+				t.anotarPendente(sessao, pedidoCortado)
+			}
+			t.Sessao = ""
+			t.avisar()
+		})
+		muTrab.Unlock()
+		_ = os.Remove(arquivoParar(sessao))
 	}
 
-	// 1) pedir a máquina
+	// 1) pedir a máquina. Parar no meio do pedido deixaria uma máquina ligada que ninguém conhece: se a pessoa
+	// cancelar agora, o pedido termina e a máquina é desligada em seguida.
+	inicio := time.Now()
 	t.emitir("stderr", "[kaggolab] pedindo a máquina ao Colab…\n")
-	ctxNova, c1 := context.WithTimeout(ctx, 10*time.Minute)
-	cmd, err := comandoColab(ctxNova, append([]string{"new", "-s", sessao}, flagsMaquinaColab(t.Maquina)...)...)
-	if err != nil {
-		c1()
-		falhar(err.Error())
-		return
-	}
-	out, err := cmd.CombinedOutput()
-	c1()
-	if err != nil || !strings.Contains(string(out), "READY") && strings.Contains(strings.ToLower(string(out)), "error") {
-		msg := ultimasLinhas(string(out), 2)
-		if strings.Contains(string(out), "Enter the authorization code") {
+	pedido := make(chan struct{})
+	go func() {
+		select {
+		case <-pedido:
+		case <-ctx.Done():
+			t.emitir("stderr", "[kaggolab] cancelando: esperando o Colab responder para desligar a máquina…\n")
+		}
+	}()
+	out, err := colabSimples(tempoPedido, append([]string{"new", "-s", sessao}, flagsMaquinaColab(t.Maquina)...)...)
+	close(pedido)
+	if err != nil || !strings.Contains(out, "READY") && strings.Contains(strings.ToLower(out), "error") {
+		msg := ultimasLinhas(out, 2)
+		if errors.Is(err, errSemLoginColab) {
 			msg = errSemLoginColab.Error()
 		} else if msg == "" {
 			msg = fmt.Sprint(err)
 		}
-		falhar("o Colab não entregou a máquina: " + msg)
+		// se o pedido foi cortado pelo tempo, ou o próprio comando manda conferir, a máquina pode ter sido criada
+		pedidoCortado = time.Since(inicio) >= tempoPedido
+		aviso := ""
+		if rePedidoPerdido.MatchString(out) {
+			aviso = avisoTalvezLigada
+		}
+		terminar(pedidoCortado, "ERROR", "o Colab não entregou a máquina: "+msg, aviso, nil)
 		return
 	}
-	// daqui em diante a máquina existe: devolve sempre, aconteça o que acontecer
-	defer func() {
-		ctxP, c := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer c()
-		if cmd, err := comandoColab(ctxP, "stop", "-s", sessao); err == nil {
-			_ = cmd.Run()
-		}
-	}()
+	if existe(arquivoParar(sessao)) { // outra janela ou assistente cancelou durante o pedido
+		t.cancelar()
+	}
+	if ctx.Err() != nil {
+		terminar(true, "", "", "", nil)
+		return
+	}
 
 	// 2) rodar, com a saída chegando ao vivo
-	t.mudar("RUNNING", "")
+	muTrab.Lock()
+	mudarIndice(func() {
+		t.mu.Lock()
+		t.Status = "RUNNING"
+		t.avisar()
+		t.mu.Unlock()
+	})
+	muTrab.Unlock()
 	arq := filepath.Join(os.TempDir(), "kaggolab-"+aleatorio(4)+".py")
 	_ = os.WriteFile(arq, []byte(wrapperColab(t.Codigo)), 0o600)
 	defer os.Remove(arq)
-	cmd, err = comandoColab(ctx, "exec", "-s", sessao, "-f", arq, "--timeout", "0")
-	if err != nil {
-		falhar(err.Error())
+	ctxExec := ctx
+	if limite > 0 {
+		var c context.CancelFunc
+		ctxExec, c = context.WithTimeout(ctx, max(limite-time.Since(inicio), time.Second))
+		defer c()
+	}
+	errExec := t.rodarNaMaquina(ctxExec, sessao, arq)
+	if ctx.Err() != nil {
+		terminar(true, "", "", "", nil)
 		return
+	}
+	acabouTempo := ctxExec.Err() != nil
+
+	// 3) baixar o que o código salvou em /kaggle/working. O código imprime a lista quando termina (bem ou mal); sem
+	// ela, a conexão caiu no meio: pega o que der pela área de arquivos antes de desligar.
+	lista, terminou := listaDoLog(t.logTexto())
+	falha, aviso := "", ""
+	if !terminou {
+		espera := esperaRede
+		if acabouTempo {
+			falha, espera = "passou do limite de tempo", esperaParcial
+		} else {
+			falha = "a conexão com a máquina caiu antes de o código terminar (rede ou falta de memória)"
+		}
+		t.mudarFase("recuperando os arquivos")
+		t.emitir("stderr", "[kaggolab] "+falha+"; procurando os arquivos já salvos…\n")
+		var err error
+		if lista, err = listarRemoto(ctx, sessao, espera); err != nil {
+			t.emitir("stderr", "[kaggolab] não consegui listar os arquivos: "+err.Error()+"\n")
+			aviso = "Os arquivos dessa execução não foram recuperados: " + err.Error() + "."
+		} else if len(lista) > 0 {
+			aviso = "Os arquivos podem estar incompletos: o código não chegou ao fim."
+		}
+	} else if errExec != nil {
+		falha = "o código terminou com erro"
+	}
+	t.mudarFase("baixando os arquivos")
+	vieram, perdidos := t.baixarDoColab(ctx, sessao, dest, lista)
+	if len(perdidos) > 0 {
+		aviso = strings.TrimSpace(fmt.Sprintf("%d arquivo(s) não foram baixados e se perderam: %s. ", len(perdidos), resumoNomes(perdidos)) + aviso)
+	}
+	if falha != "" {
+		terminar(true, "ERROR", falha, aviso, vieram)
+		return
+	}
+	terminar(true, "COMPLETE", "", aviso, vieram)
+}
+
+func (t *trabalhoColab) rodarNaMaquina(ctx context.Context, sessao, arq string) error {
+	cmd, err := comandoColab(ctx, "exec", "-s", sessao, "-f", arq, "--timeout", "0")
+	if err != nil {
+		return err
 	}
 	so, _ := cmd.StdoutPipe()
 	se, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
-		falhar(err.Error())
-		return
+		return err
 	}
 	var wg sync.WaitGroup
 	ler := func(r io.Reader, stream string) {
@@ -508,53 +614,29 @@ func executarColab(ctx context.Context, t *trabalhoColab) {
 	go ler(so, "stdout")
 	go ler(se, "stderr")
 	wg.Wait()
-	errExec := cmd.Wait()
-	if ctx.Err() == context.DeadlineExceeded {
-		falhar("passou do limite de tempo; a máquina foi desligada")
-		return
-	}
-	if ctx.Err() == context.Canceled {
-		falhar("execução interrompida; a máquina foi desligada")
-		return
-	}
+	return cmd.Wait()
+}
 
-	// 3) baixar o que o código salvou em /kaggle/working
-	log := t.logTexto()
-	var lista [][2]any
-	if i := strings.LastIndex(log, marcaArquivos); i >= 0 {
-		resto := log[i+len(marcaArquivos):]
-		if j := strings.IndexByte(resto, '\n'); j >= 0 {
-			resto = resto[:j]
-		}
-		_ = json.Unmarshal([]byte(strings.TrimSpace(resto)), &lista)
+// listaDoLog acha a lista de arquivos que o código imprime ao terminar; ok=false se ele não chegou lá.
+func listaDoLog(log string) (l []arquivoRemoto, ok bool) {
+	i := strings.LastIndex(log, marcaArquivos)
+	if i < 0 {
+		return nil, false
 	}
-	for _, it := range lista {
-		nome, _ := it[0].(string)
-		tam, _ := it[1].(float64)
-		alvo := filepath.Join(dest, filepath.FromSlash(nome))
-		if rel, err := filepath.Rel(dest, alvo); nome == "" || err != nil || strings.HasPrefix(rel, "..") {
-			continue
-		}
-		if tam > 2e9 {
-			t.emitir("stderr", fmt.Sprintf("[kaggolab] %s tem %.1f GB: grande demais para baixar pelo Colab, ficou de fora\n", nome, tam/1e9))
-			continue
-		}
-		t.emitir("stderr", fmt.Sprintf("[kaggolab] baixando %s (%.1f MB)…\n", nome, tam/1e6))
-		_ = os.MkdirAll(filepath.Dir(alvo), 0o755)
-		ctxD, c := context.WithTimeout(context.Background(), 30*time.Minute)
-		if cmd, err := comandoColab(ctxD, "download", "-s", sessao, "kaggle/working/"+nome, alvo); err == nil {
-			if o, err := cmd.CombinedOutput(); err != nil {
-				t.emitir("stderr", "[kaggolab] falha ao baixar "+nome+": "+ultimasLinhas(string(o), 1)+"\n")
-			}
-		}
-		c()
+	resto := log[i+len(marcaArquivos):]
+	if j := strings.IndexByte(resto, '\n'); j >= 0 {
+		resto = resto[:j]
 	}
-	_ = os.WriteFile(filepath.Join(dest, "log.txt"), []byte(semMarcasColab(t.logTexto())), 0o644)
-	if errExec != nil {
-		t.mudar("ERROR", "o código terminou com erro")
-		return
+	var pares [][2]any
+	if json.Unmarshal([]byte(strings.TrimSpace(resto)), &pares) != nil {
+		return nil, false
 	}
-	t.mudar("COMPLETE", "")
+	for _, p := range pares {
+		nome, _ := p[0].(string)
+		tam, _ := p[1].(float64)
+		l = append(l, arquivoRemoto{nome, tam})
+	}
+	return l, true
 }
 
 func semMarcasColab(log string) string {
@@ -606,7 +688,11 @@ func situacaoColab(slug string) (Situacao, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return Situacao{Status: t.Status, Falha: t.Falha}, nil
+	st := t.Status
+	if (st == "QUEUED" || st == "RUNNING") && (t.cancelado || existe(arquivoParar(t.Sessao))) {
+		st = "CANCEL_REQUESTED"
+	}
+	return Situacao{Status: st, Falha: t.Falha, Aviso: t.Aviso, Fase: t.fase}, nil
 }
 
 func saidaColab(slug string) (Saida, error) {
@@ -614,26 +700,40 @@ func saidaColab(slug string) (Saida, error) {
 	var s Saida
 	t := acharTrabalho(slug)
 	if t != nil {
-		t.mu.Lock()
-		ativo := t.Status == "QUEUED" || t.Status == "RUNNING"
-		t.mu.Unlock()
-		if ativo {
+		if t.ativo() {
+			if !t.meu {
+				s.Log = "[kaggolab] este trabalho está rodando em outra janela ou assistente; a saída aparece aqui quando terminar\n"
+				return s, nil
+			}
 			s.Log, s.Telemetria = separarTelemetria(semMarcasColab(t.logTexto()))
 			return s, nil
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dest, "log.txt")); err == nil {
+	listado := t != nil && t.Listado
+	console := arquivoConsole
+	if !listado && !existe(filepath.Join(dest, console)) { // até a 1.5.1 o console ficava em log.txt
+		console = "log.txt"
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, console)); err == nil {
 		s.Log = string(b)
 	} else if t != nil {
 		s.Log = semMarcasColab(t.logTexto())
 	}
 	s.Log, s.Telemetria = separarTelemetria(s.Log)
+	if listado { // só o que veio nesta execução: na pasta pode haver arquivos de outra
+		for _, n := range t.Arquivos {
+			if existe(filepath.Join(dest, filepath.FromSlash(n))) {
+				s.Arquivos = append(s.Arquivos, Arquivo{Nome: n})
+			}
+		}
+		return s, nil
+	}
 	_ = filepath.WalkDir(dest, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
 		rel, _ := filepath.Rel(dest, p)
-		if rel == "log.txt" {
+		if rel == console || strings.HasPrefix(d.Name(), prefixoParcial) {
 			return nil
 		}
 		s.Arquivos = append(s.Arquivos, Arquivo{Nome: filepath.ToSlash(rel)})
@@ -647,17 +747,35 @@ func pararColab(slug string) error {
 	if t == nil {
 		return nil
 	}
-	t.mu.Lock()
-	ativo := t.Status == "QUEUED" || t.Status == "RUNNING"
-	parar := t.parar
-	t.mu.Unlock()
-	if ativo && parar != nil {
-		parar() // o executor desliga a máquina
+	if t.ativo() {
+		if t.meu {
+			t.cancelar() // o executor desliga a máquina
+			return nil
+		}
+		// está em outra janela ou assistente: deixa o pedido, e o dono interrompe e desliga. Um "colab stop" daqui se
+		// perderia se a máquina ainda estivesse sendo pedida.
+		t.mu.Lock()
+		sessao := t.Sessao
+		t.mu.Unlock()
+		if err := os.WriteFile(arquivoParar(sessao), nil, 0o600); err != nil {
+			return fmt.Errorf("não consegui pedir para desligar a máquina: %v", err)
+		}
 		return nil
 	}
 	muTrab.Lock()
-	delete(trabalhos, slug)
-	salvarIndice()
+	l := t.pendentes()
+	muTrab.Unlock()
+	for _, p := range l { // sair da lista sem desligar deixaria a máquina sem ninguém para lembrar dela
+		if err := p.desligar(); err != nil {
+			return err
+		}
+	}
+	muTrab.Lock()
+	mudarIndice(func() { // desligar pode demorar: se nesse tempo rodaram de novo com o mesmo nome, é outro trabalho
+		if x := trabalhos[slug]; x != nil && x.Quando.Equal(t.Quando) && !x.ativo() {
+			delete(trabalhos, slug)
+		}
+	})
 	muTrab.Unlock()
 	return nil
 }

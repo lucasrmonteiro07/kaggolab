@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -170,7 +171,7 @@ func chamarFerramenta(nome string, args json.RawMessage) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return strings.TrimSpace(s.Status + " " + s.Falha), nil
+		return s.texto(), nil
 	case "gpu_saida":
 		return textoSaida(a.Slug, a.Baixar)
 	case "gpu_rodar":
@@ -233,7 +234,7 @@ func chamarFerramenta(nome string, args json.RawMessage) (string, error) {
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("%s\nstatus: %s %s · %s\n\n%s", cab, s.Status, s.Falha, time.Since(ini).Round(time.Second), saida), nil
+				return fmt.Sprintf("%s\nstatus: %s · %s\n\n%s", cab, s.texto(), time.Since(ini).Round(time.Second), saida), nil
 			}
 		}
 		return cab + fmt.Sprintf("\nAinda não terminou depois de %.0f min (pode estar na fila). Use gpu_situacao e gpu_saida com esse slug.", espera), nil
@@ -270,4 +271,19 @@ func textoSaida(slug string, baixar bool) (string, error) {
 	return b.String(), nil
 }
 
-func rodarMCP() { servirMCP(os.Stdin, os.Stdout) }
+func (s Situacao) texto() string {
+	txt := strings.TrimSpace(s.Status + " " + s.Falha)
+	if s.Fase != "" {
+		txt += " (" + s.Fase + ")"
+	}
+	if s.Aviso != "" {
+		txt += "\naviso: " + s.Aviso
+	}
+	return txt
+}
+
+func rodarMCP() {
+	go cuidarDasOrfas(context.Background())
+	servirMCP(os.Stdin, os.Stdout)
+	encerrarColab(20 * time.Second)
+}

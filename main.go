@@ -177,7 +177,8 @@ func api(w http.ResponseWriter, r *http.Request) {
 }
 
 // midia serve um arquivo gerado para o player da página: /midia/<slug>/<nome>?k=<chave>.
-// Baixa para Downloads\Kaggolab\<slug> na primeira vez e depois serve do disco (com Range, para o vídeo).
+// Baixa para Downloads\Kaggolab\<slug> e serve do disco (com Range, para o vídeo) enquanto o arquivo for da
+// última execução; depois de rodar de novo, baixa o novo (baixar.go).
 func midia(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
@@ -193,13 +194,15 @@ func midia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug, nome := partes[0], partes[1]
-	dest := pastaDownloads(slug)
-	alvo := filepath.Join(dest, filepath.FromSlash(nome))
-	if rel, err := filepath.Rel(dest, alvo); err != nil || strings.HasPrefix(rel, "..") {
+	alvo, ok := caminhoLocal(slug, nome)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := os.Stat(alvo); err != nil {
+	// um pedaço do meio é a continuação de um vídeo que já está tocando: segue no mesmo arquivo
+	faixa := r.Header.Get("Range")
+	continua := faixa != "" && !strings.HasPrefix(faixa, "bytes=0-") && existe(alvo)
+	if !continua && !localEmDia(slug, nome, alvo) {
 		if _, _, err := baixarSaida(slug, []string{nome}); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

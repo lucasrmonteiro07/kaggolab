@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -84,19 +85,112 @@ atexit.register(_fim)
 `
 
 // comTelemetria põe a linha do coletor antes do código do usuário (uma linha só: os números de linha dos
-// erros mudam em apenas 1).
+// erros mudam em apenas 1). Se o código tem "from __future__ import", ela vai logo depois: o Python exige
+// que esse import venha antes de qualquer outro comando.
 func comTelemetria(codigo string, extra ...string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(telemetriaPy + strings.Join(extra, "")))
-	return `exec(__import__("base64").b64decode("` + b64 + `").decode(), {})` + comentarioLinha + "\n" + semTelemetria(codigo)
+	linha := inicioLinha + b64 + `").decode(), {})`
+	codigo = strings.TrimPrefix(semTelemetria(codigo), "\ufeff") // marca de ordem de bytes no meio do arquivo é erro de sintaxe
+	i := fimDosFuture(codigo)
+	if i > 0 && codigo[i-1] != '\n' {
+		linha = "\n" + linha + marcaQuebra
+	}
+	return codigo[:i] + linha + comentarioLinha + "\n" + codigo[i:]
 }
+
+// marcaQuebra: o app cortou a linha de cima para entrar ali, e semTelemetria junta de novo.
+const marcaQuebra = "  # (linha cortada)"
+
+const inicioLinha = `exec(__import__("base64").b64decode("`
+
+var linhaFuture = regexp.MustCompile(`^from\s+__future__\s+import\b`)
+
+// depois do ";" de um import: espaços e quebras com "\", que não podem sobrar no começo da linha seguinte
+var pontoEVirgula = regexp.MustCompile(`^;(?:[ \t\f]|\\\r?\n)*`)
+
+// fimDosFuture devolve a posição logo depois do último "from __future__ import" do começo do código
+// (0 se não houver). Antes dele só podem vir linhas vazias, comentários e o texto de documentação.
+func fimDosFuture(codigo string) int {
+	fim, i := 0, 0
+	proximaLinha := func(i int) int {
+		if j := strings.IndexByte(codigo[i:], '\n'); j >= 0 {
+			return i + j + 1
+		}
+		return len(codigo)
+	}
+	doc := false
+	for i < len(codigo) {
+		c := codigo[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == ';':
+			i++
+		case c == '#':
+			i = proximaLinha(i)
+		case linhaFuture.MatchString(codigo[i:]):
+			// vai até o fim do comando: pode ter parênteses ou "\" e seguir nas linhas de baixo
+			for aberto := 0; i < len(codigo); {
+				if codigo[i] == '#' {
+					i = proximaLinha(i)
+					if aberto <= 0 {
+						break
+					}
+					continue
+				}
+				if codigo[i] == ';' {
+					i += len(pontoEVirgula.FindString(codigo[i:]))
+					if i < len(codigo) && !strings.ContainsRune("#\r\n", rune(codigo[i])) {
+						break // o que segue na linha é outro comando, que pode continuar nas linhas de baixo
+					}
+					continue
+				}
+				if codigo[i] == '(' {
+					aberto++
+				} else if codigo[i] == ')' {
+					aberto--
+				} else if codigo[i] == '\n' && aberto <= 0 && !strings.HasSuffix(strings.TrimRight(codigo[:i], "\r"), `\`) {
+					i++
+					break
+				}
+				i++
+			}
+			fim = i
+		case !doc && inicioTexto.MatchString(codigo[i:]):
+			doc = true
+			ini := inicioTexto.FindString(codigo[i:])
+			aspas := strings.TrimLeft(ini, "rRuU")
+			i += len(ini)
+			for i < len(codigo) && !strings.HasPrefix(codigo[i:], aspas) {
+				if codigo[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			i += len(aspas)
+		default:
+			return fim
+		}
+	}
+	return fim
+}
+
+var inicioTexto = regexp.MustCompile(`^[rRuU]?("""|'''|"|')`)
 
 // semTelemetria tira a linha do coletor (ao abrir um notebook enviado pelo app).
 func semTelemetria(codigo string) string {
-	if i := strings.IndexByte(codigo, '\n'); i >= 0 {
-		l := strings.TrimRight(codigo[:i], "\r")
-		if strings.HasSuffix(l, comentarioLinha) || strings.HasSuffix(l, comentarioAntigo) {
-			return codigo[i+1:]
+	for ini := 0; ini < len(codigo); {
+		fim := len(codigo)
+		if j := strings.IndexByte(codigo[ini:], '\n'); j >= 0 {
+			fim = ini + j + 1
 		}
+		l := strings.TrimRight(codigo[ini:fim], "\r\n")
+		if strings.HasPrefix(l, inicioLinha) && (strings.HasSuffix(l, comentarioLinha) || strings.HasSuffix(l, comentarioAntigo)) {
+			antes := codigo[:ini]
+			if strings.HasSuffix(l, marcaQuebra+comentarioLinha) {
+				antes = strings.TrimRight(antes, "\r\n")
+			}
+			return antes + codigo[fim:]
+		}
+		ini = fim
 	}
 	return codigo
 }

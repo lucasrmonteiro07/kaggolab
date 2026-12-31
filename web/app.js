@@ -14,13 +14,19 @@ async function api(acao, dados = {}) {
   return j;
 }
 
-let toastT;
-function toast(msg, ruim = false) {
-  const t = $("toast");
-  $("toastTxt").textContent = msg; t.classList.toggle("ruim", ruim); t.classList.add("on");
-  $("toastIc").setAttribute("d", ruim ? "M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" : "M20 6 9 17l-5-5");
+const toastT = {};
+// acao = { rotulo, fazer }: um botão no aviso (ex.: desfazer), que fica mais tempo na tela. Ele tem lugar próprio:
+// um aviso comum que chegue depois aparece junto e não leva o botão embora
+function toast(msg, ruim = false, acao = null) {
+  const id = acao ? "toastAcao" : "toast", t = $(id);
+  if (acao) {
+    $("toastBt").textContent = acao.rotulo;
+    $("toastBt").onclick = () => { t.classList.remove("on"); acao.fazer(); };
+  }
+  $(id + "Txt").textContent = msg; t.classList.toggle("ruim", ruim); t.classList.add("on");
+  $(id + "Ic").setAttribute("d", ruim ? "M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" : "M20 6 9 17l-5-5");
   t.setAttribute("role", ruim ? "alert" : "status");
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ruim ? 6000 : 3000);
+  clearTimeout(toastT[id]); toastT[id] = setTimeout(() => t.classList.remove("on"), acao ? 12000 : ruim ? 6000 : 3000);
 }
 
 // ---------- modelos ----------
@@ -156,6 +162,8 @@ const estado = {
   arquivos: [], endereco: "", conta: null,
   provedor: "kaggle",  // onde o próximo trabalho roda: kaggle | colab
   colab: null,         // { instalado, logado, email, erro }
+  vezEditor: 0,        // muda a cada troca do que está no editor
+  base: "",            // o código como foi aberto ou enviado: se o editor for diferente, há edição a proteger
 };
 const ehColab = (slug) => /^colab-/.test(slug || "");
 const provDe = (slug) => (ehColab(slug) ? "colab" : "kaggle");
@@ -224,18 +232,22 @@ async function carregarLista() {
   try {
     const l = await api("listar");
     if (!l.length) { ul.innerHTML = `<li class="vazio">Nenhum ainda. Escreva um código e clique em Rodar.</li>`; return; }
-    ul.innerHTML = l.map((n) => `<li data-slug="${esc(n.slug)}" tabindex="0" role="button" class="${n.slug === estado.slug ? "ativo" : ""}"${n.slug === estado.slug ? ' aria-current="true"' : ""}><b>${esc(n.titulo)}</b><small>${chip(n.maquina, n.slug)}${quando(n.ultimaVez)}</small></li>`).join("");
+    ul.innerHTML = l.map((n) => n.soSite ? `<li data-site="${esc(n.slug)}" tabindex="0" role="button" title="O nome começa com “colab-”, que o Kaggolab usa para os trabalhos do Colab: este abre no site do Kaggle"><b>${esc(n.titulo)}</b><small><span class="chip cpu">abre no site</span>${quando(n.ultimaVez)}</small></li>` : `<li data-slug="${esc(n.slug)}" tabindex="0" role="button" class="${n.slug === estado.slug ? "ativo" : ""}"${n.slug === estado.slug ? ' aria-current="true"' : ""}><b>${esc(n.titulo)}</b><small>${chip(n.maquina, n.slug)}${quando(n.ultimaVez)}</small></li>`).join("");
   } catch (e) {
     ul.innerHTML = `<li class="vazio">${esc(e.message)}</li>`;
   }
 }
 $("lista").addEventListener("click", (ev) => {
-  const li = ev.target.closest("li[data-slug]");
-  if (li) abrir(li.dataset.slug);
+  const li = ev.target.closest("li[data-slug], li[data-site]");
+  if (li) abrirItem(li);
 });
+function abrirItem(li) {
+  if (li.dataset.site) api("site", { caminho: `https://www.kaggle.com/code/${estado.conta ? estado.conta.usuario : ""}/${li.dataset.site}` }).catch((e) => toast(e.message, true));
+  else abrir(li.dataset.slug);
+}
 $("lista").addEventListener("keydown", (ev) => {
-  const li = ev.target.closest("li[data-slug]"); if (!li) return;
-  if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); abrir(li.dataset.slug); }
+  const li = ev.target.closest("li[data-slug], li[data-site]"); if (!li) return;
+  if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); abrirItem(li); }
   else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); (ev.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling)?.focus(); }
 });
 
@@ -274,8 +286,10 @@ ta.addEventListener("keydown", (e) => {
 function slugDe(t) {
   return t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/, "");
 }
+// no Kaggle o nome não pode virar "colab-…" (é como o app reconhece os trabalhos do Colab): o envio põe "Kaggle " na frente
+function slugKaggle(nome) { const s = slugDe(nome); return ehColab(s) ? slugDe("Kaggle " + nome) : s; }
 function infoSlug() {
-  const base = slugDe($("nome").value);
+  const base = estado.provedor === "colab" ? slugDe($("nome").value) : slugKaggle($("nome").value);
   if (estado.provedor === "colab") {
     const s = ehColab(estado.slug) ? estado.slug : base ? "colab-" + base : "";
     $("slugInfo").textContent = s ? `Colab · ${s}${ehColab(estado.slug) ? "" : " (novo)"}` : "";
@@ -349,13 +363,40 @@ $("limite").addEventListener("change", guardarRascunho);
 
 function guardarRascunho() {
   try {
-    localStorage.setItem("rascunho", JSON.stringify({ slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, guardar: $("guardar").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor, planoB: $("planoB").checked, planoBMin: $("planoBMin").value }));
+    localStorage.setItem("rascunho", JSON.stringify(rascunhoAtual()));
   } catch { /* sem espaço: ignora */ }
+}
+function rascunhoAtual() {
+  return { slug: estado.slug, nome: $("nome").value, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, guardar: $("guardar").checked, limite: $("limite").value, anexos: $("anexos").value, provedor: estado.provedor, planoB: $("planoB").checked, planoBMin: $("planoBMin").value, editado: ta.value !== estado.base };
+}
+// toda troca do que está no editor passa por aqui: se havia código não salvo, ele fica guardado e dá para desfazer
+// salvo = false: o que entra é um rascunho com edição, que continua protegido
+function trocarConteudo(aplicar, msg = "", salvo = true) {
+  const editado = ta.value.trim() && ta.value !== estado.base ? rascunhoAtual() : null;
+  if (editado) { try { localStorage.setItem("rascunhoAnterior", JSON.stringify(editado)); } catch { /* sem espaço: o desfazer usa a memória */ } }
+  aplicar();
+  estado.vezEditor++;
+  estado.base = salvo ? ta.value : null;
+  numerar(); infoSlug(); marcarLista(); guardarRascunho();
+  if (editado) toast((msg ? msg + " " : "") + "O código que estava no editor foi guardado.", false, { rotulo: "Desfazer", fazer: () => trocarConteudo(() => aplicarRascunho(editado), "", false) });
+  else if (msg) toast(msg);
+}
+function lerAnterior() {
+  try { return JSON.parse(localStorage.getItem("rascunhoAnterior") || "null"); } catch { return null; }
+}
+function recuperarAnterior() {
+  const r = lerAnterior(); // lido antes: a troca pode guardar outro no lugar
+  if (r) trocarConteudo(() => aplicarRascunho(r), "Código anterior recuperado.", false);
 }
 function restaurarRascunho() {
   let r = null;
   try { r = JSON.parse(localStorage.getItem("rascunho") || "null"); } catch { /* ignora */ }
-  if (!r) { escolherProvedor("kaggle", false); aplicarModelo(MODELOS[0], false); return; }
+  if (!r) { escolherProvedor("kaggle", false); aplicarModelo(MODELOS[0]); return; }
+  aplicarRascunho(r);
+  estado.base = r.editado === false ? ta.value : null; // null: não se sabe, então protege
+  guardarRascunho(); // aplicar o rascunho já o gravou, ainda sem a base
+}
+function aplicarRascunho(r) {
   estado.slug = r.slug || "";
   escolherProvedor(r.provedor || provDe(r.slug), false);
   $("nome").value = r.nome || ""; ta.value = modeloAtual(r.codigo || "");
@@ -367,38 +408,47 @@ function restaurarRascunho() {
 }
 
 function novo() {
-  estado.slug = "";
   if (!estado.acompanhando) { mostrarExecucao("", "", "", "NvidiaTeslaT4"); $("tempo").textContent = "00:00"; limparMedidores(); termInicial(); }
-  $("nome").value = ""; ta.value = "";
-  escolherMaquina("NvidiaTeslaT4"); $("internet").checked = true;
-  $("anexos").value = ""; infoAnexos();
-  numerar(); infoSlug(); marcarLista(); guardarRascunho();
+  trocarConteudo(() => {
+    estado.slug = ""; $("nome").value = ""; ta.value = "";
+    escolherMaquina("NvidiaTeslaT4"); $("internet").checked = true;
+    $("anexos").value = ""; infoAnexos();
+  });
   $("nome").focus();
 }
 $("btNovo").addEventListener("click", novo);
 
-async function aplicarModelo(m, perguntar = true) {
-  if (perguntar && ta.value.trim() && !confirm("Trocar o código do editor pelo modelo “" + m.nome + "”?")) return;
+async function aplicarModelo(m) {
   let codigo = m.codigo;
   if (m.arquivo) {
     try { const r = await fetch(m.arquivo); if (!r.ok) throw new Error(); codigo = await r.text(); }
     catch { toast("Não consegui carregar esse modelo.", true); return; }
   }
-  estado.slug = "";
-  $("nome").value = m.titulo; ta.value = codigo;
-  escolherMaquina(m.maquina); $("internet").checked = true;
-  if (m.limite) ajustarLimite(m.maquina, m.limite);
-  numerar(); infoSlug(); marcarLista(); guardarRascunho();
+  trocarConteudo(() => {
+    estado.slug = ""; $("nome").value = m.titulo; ta.value = codigo;
+    escolherMaquina(m.maquina); $("internet").checked = true;
+    if (m.limite) ajustarLimite(m.maquina, m.limite);
+  });
 }
 const ROTULO_MAQ = { NvidiaTeslaT4: ["gpu", "GPU"], TpuV5E8: ["tpu", "TPU"], Cpu: ["cpu", "CPU"] };
 $("menuModelos").innerHTML = MODELOS.map((m, i) => {
   const [c, r] = ROTULO_MAQ[m.maquina] || ["gpu", "GPU"];
   return `<button role="menuitem" tabindex="-1" data-i="${i}"><span class="item-topo">${esc(m.nome)}<span class="chip ${c}">${r}</span></span><small>${esc(m.desc)}</small></button>`;
-}).join("");
+}).join("") + `<button role="menuitem" tabindex="-1" id="btAnterior" hidden><span class="item-topo">Recuperar código anterior</span><small id="anteriorDesc"></small></button>`;
 // menu no padrão de teclado: setas, Home/End, Esc devolve o foco ao botão
 function abrirMenu(foco = 0) {
-  const m = $("menuModelos"), itens = [...m.querySelectorAll("[role=menuitem]")];
+  const m = $("menuModelos"), r = lerAnterior();
+  $("btAnterior").hidden = !r;
+  $("anteriorDesc").textContent = r ? `O último código não salvo que saiu do editor${r.nome ? `: “${r.nome}”` : ""}` : "";
+  const itens = [...m.querySelectorAll("[role=menuitem]:not([hidden])")];
+  // mede antes de mostrar: com o menu aberto por inteiro, a barra de rolagem já teria mudado os botões de lugar
+  const centro = m.closest(".centro").getBoundingClientRect(), bt = $("btModelos").getBoundingClientRect();
+  m.classList.remove("a-direita");
+  // rola por dentro em vez de esticar a página
+  m.style.maxHeight = Math.max(160, Math.round(Math.min(centro.bottom, globalThis.innerHeight || Infinity) - bt.bottom - 14)) + "px";
   m.hidden = false; $("btModelos").setAttribute("aria-expanded", "true");
+  // abre para a esquerda do botão; se faltar espaço nessa direção (janela estreita), abre para a direita
+  m.classList.toggle("a-direita", bt.right - m.offsetWidth < centro.left);
   requestAnimationFrame(() => m.classList.add("aberto"));
   itens.at(foco)?.focus();
 }
@@ -414,7 +464,7 @@ $("btModelos").addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp") { e.preventDefault(); abrirMenu(-1); }
 });
 $("menuModelos").addEventListener("keydown", (e) => {
-  const itens = [...$("menuModelos").querySelectorAll("[role=menuitem]")], i = itens.indexOf(document.activeElement);
+  const itens = [...$("menuModelos").querySelectorAll("[role=menuitem]:not([hidden])")], i = itens.indexOf(document.activeElement);
   const ir = (k) => { e.preventDefault(); itens[(k + itens.length) % itens.length].focus(); };
   if (e.key === "ArrowDown") ir(i + 1);
   else if (e.key === "ArrowUp") ir(i - 1);
@@ -423,7 +473,7 @@ $("menuModelos").addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { e.preventDefault(); fecharMenu(true); }
   else if (e.key === "Tab") fecharMenu();
 });
-$("menuModelos").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { fecharMenu(true); aplicarModelo(MODELOS[+b.dataset.i]); } });
+$("menuModelos").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; fecharMenu(true); if (b.id === "btAnterior") recuperarAnterior(); else aplicarModelo(MODELOS[+b.dataset.i]); });
 document.addEventListener("click", () => fecharMenu());
 
 // abrir arquivo .py / .ipynb do computador
@@ -442,11 +492,10 @@ $("arquivo").addEventListener("change", async () => {
       }).join("\n\n");
     } catch { toast("Não consegui ler esse .ipynb", true); return; }
   }
-  estado.slug = "";
-  ta.value = txt;
-  $("nome").value = f.name.replace(/\.(py|ipynb|txt)$/i, "").replace(/[_-]+/g, " ").slice(0, 50);
-  numerar(); infoSlug(); marcarLista(); guardarRascunho();
-  toast("Arquivo carregado: " + f.name);
+  trocarConteudo(() => {
+    estado.slug = ""; ta.value = txt;
+    $("nome").value = f.name.replace(/\.(py|ipynb|txt)$/i, "").replace(/[_-]+/g, " ").slice(0, 50);
+  }, `Arquivo carregado: ${f.name}.`);
 });
 // "!pip install x" e "%cd pasta" de notebook viram Python que roda num script
 function shellParaPython(l) {
@@ -538,7 +587,7 @@ function estadoVM(e) {
 
 function limparMedidores() {
   for (const id of ["medCPU", "medRAM"]) { const el = $(id); el.querySelector("b").textContent = "–"; el.querySelector("i").style.width = "0"; }
-  $("vmNota").textContent = "As medidas da máquina aparecem enquanto o trabalho roda.";
+  $("vmNota").textContent = "As medidas aparecem durante a execução.";
 }
 
 function spark(svg, valores, max) {
@@ -624,13 +673,13 @@ function aplicarTPU(t, max, media, aoVivo, sufixo) {
 // O app repassa o log que o Kaggle publica durante a execução. Cada evento vem numerado: se a conexão cair,
 // o Kaggle reenvia tudo do começo e aqui se pula o que já foi mostrado.
 const MARCA_VIVO = "__AURORA_VIVO__", MARCA_FINAL = "__AURORA_TELEMETRIA__";
-const vivo = { fonte: null, slug: "", vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, div: null };
-function desligarVivo() { vivo.fonte?.close(); vivo.fonte = null; vivo.slug = ""; }
+const vivo = { fonte: null, slug: "", vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, div: null, fila: [], medir: false, agendado: 0 };
+function desligarVivo() { descarregarVivo(); vivo.fonte?.close(); vivo.fonte = null; vivo.slug = ""; }
 function ruidoKaggle(l) { return l.includes("[NbConvertApp]") || (l.includes("SyntaxWarning: invalid escape sequence") && /mistune|nbconvert/.test(l)); }
 function ligarVivo(slug) {
   if (vivo.slug === slug) return;
   desligarVivo();
-  Object.assign(vivo, { slug, vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, tpus: null, div: null });
+  Object.assign(vivo, { slug, vistos: 0, resto: { stdout: "", stderr: "" }, serie: [], gpus: [], ram: 0, tpus: null, div: null, fila: [], medir: false });
   const f = new EventSource(`/vivo/${encodeURIComponent(slug)}?k=${encodeURIComponent(chave)}`);
   vivo.fonte = f;
   f.addEventListener("pronto", () => { if (!vivo.div) termLinha("kaggolab", "conectado ao console da máquina"); });
@@ -660,7 +709,7 @@ function linhaVivo(l, canal) {
       if (v.tn) vivo.tpus = v.tn;
       vivo.serie.push([v.t, v.c, v.r, v.g || [], v.tp || null]);
       if (vivo.serie.length > 400) vivo.serie.shift();
-      aplicarTelemetria({ gpus: vivo.gpus, a: vivo.serie, ram: vivo.ram, tpus: vivo.tpus }, true);
+      vivo.medir = true; agendarVivo();
     } catch { /* amostra quebrada: ignora */ }
     return;
   }
@@ -668,21 +717,39 @@ function linhaVivo(l, canal) {
   if (vivo.pular) { vivo.pular = false; if (/^\s/.test(l)) return; }
   if (ruidoKaggle(l)) { vivo.pular = l.includes("SyntaxWarning"); return; }
   if (l.includes(MARCA_FINAL)) return;
-  const term = $("term");
+  vivo.fila.push([l, canal]); agendarVivo();
+}
+// as linhas entram na tela juntas, uma vez por quadro: um log de milhares de linhas não trava a janela. Com a
+// janela escondida não há quadros, e o relógio faz o papel.
+function agendarVivo() {
+  if (vivo.agendado) return;
+  vivo.agendado = setTimeout(descarregarVivo, 250);
+  requestAnimationFrame(() => { if (vivo.agendado) descarregarVivo(); });
+}
+function descarregarVivo() {
+  clearTimeout(vivo.agendado); vivo.agendado = 0;
+  if (vivo.medir) { vivo.medir = false; aplicarTelemetria({ gpus: vivo.gpus, a: vivo.serie, ram: vivo.ram, tpus: vivo.tpus }, true); }
+  const linhas = vivo.fila.slice(-3000); vivo.fila = [];
+  if (!linhas.length) return;
+  const term = $("term"), perto = noFimTerm();
   if (!vivo.div || !vivo.div.isConnected) {
     vivo.div = document.createElement("div"); vivo.div.className = "vivo";
     term.querySelector(".cursor")?.remove();
     term.appendChild(vivo.div);
   }
-  const perto = noFimTerm();
+  const bloco = document.createDocumentFragment();
+  for (const [l, canal] of linhas) bloco.appendChild(linhaTerm(l, canal));
+  vivo.div.appendChild(bloco);
+  while (vivo.div.childNodes.length > 3000) vivo.div.firstChild.remove();
+  rolarTerm(perto); // só rola sozinho se a pessoa não subiu para ler
+}
+function linhaTerm(l, canal) {
   const s = document.createElement("span");
   if (/^(Traceback|\w*(Error|Exception)\b)|^\s*File ".+", line \d+/.test(l)) s.className = "falha";
   else if (/warn(ing)?\b/i.test(l)) s.className = "aviso";
   else if (canal === "stderr") s.className = "err";
   s.textContent = l + "\n";
-  vivo.div.appendChild(s);
-  while (vivo.div.childNodes.length > 3000) vivo.div.firstChild.remove();
-  rolarTerm(perto); // só rola sozinho se a pessoa não subiu para ler
+  return s;
 }
 
 // ---------- dados do Kaggle (anexos) ----------
@@ -708,7 +775,7 @@ function hora() {
   const s = Math.max(0, Math.floor((Date.now() - (estado.inicio || Date.now())) / 1000));
   return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 }
-function termLimpar() { $("term").innerHTML = ""; $("btNovas").hidden = true; }
+function termLimpar() { vivo.fila = []; vivo.medir = false; $("term").innerHTML = ""; $("btNovas").hidden = true; }
 // segue a saída só se a pessoa estiver no fim; se ela subiu para ler, avisa que chegou coisa nova
 function noFimTerm() { const t = $("term"); return t.scrollHeight - t.scrollTop - t.clientHeight < 40; }
 function rolarTerm(estavaNoFim) {
@@ -716,6 +783,7 @@ function rolarTerm(estavaNoFim) {
   if (estavaNoFim) { t.scrollTop = t.scrollHeight; $("btNovas").hidden = true; } else $("btNovas").hidden = false;
 }
 function termLinha(fonte, texto, cls = "") {
+  descarregarVivo(); // o que já chegou vem antes desta linha
   const term = $("term"), fim = noFimTerm();
   term.querySelector(".cursor")?.remove();
   const d = document.createElement("div");
@@ -743,36 +811,57 @@ function termInicial() {
 function marcarLista() {
   for (const li of $("lista").querySelectorAll("li[data-slug]")) li.classList.toggle("ativo", li.dataset.slug === estado.slug);
 }
+let vezAbrir = 0;
 async function abrir(slug) {
+  const vez = ++vezAbrir;
   try {
     const n = await api("abrir", { slug });
-    estado.slug = n.slug;
-    escolherProvedor(provDe(n.slug), false);
-    $("nome").value = n.titulo; ta.value = modeloAtual(n.codigo || "");
+    if (vez !== vezAbrir) return; // clicou em outro enquanto este carregava
     const m = MAQ[n.maquina] ? n.maquina : (/^tpu/i.test(n.maquina) ? "TpuV5E8" : n.maquina === "Cpu" ? "Cpu" : "NvidiaTeslaT4");
-    escolherMaquina(m);
-    if (!ehColab(n.slug)) $("internet").checked = n.internet;
-    $("anexos").value = (n.anexos || []).join(", "); infoAnexos();
+    // um notebook do site abre como cópia: o app envia scripts, e isso trocaria as células dele
+    const nome = n.copia ? n.nomeCopia || n.titulo.slice(0, 41).trim() + " Kaggolab" : n.titulo;
+    trocarConteudo(() => {
+      estado.slug = n.copia ? "" : n.slug;
+      escolherProvedor(provDe(n.slug), false);
+      $("nome").value = nome; ta.value = modeloAtual(n.codigo || "");
+      escolherMaquina(m);
+      if (!ehColab(n.slug)) $("internet").checked = n.internet;
+      $("anexos").value = (n.anexos || []).join(", "); infoAnexos();
+      const e = typeof lerEnvio === "function" && lerEnvio(n.slug);
+      if (e && podePlanoB(e.pedido) && e.estado !== "assumido") { $("planoB").checked = e.ativo; $("planoBMin").value = String(e.minutos); }
+    }, n.copia ? `“${n.titulo}” ${n.copia}: abri uma cópia, e rodar não mexe no original.` : "");
     localStorage.setItem("maq:" + n.slug, m);
-    numerar(); infoSlug(); marcarLista(); guardarRascunho();
+    // o que estava na tela para de escrever nela (quem avisa o fim dele é o vigia)
+    if (estado.acompanhando !== n.slug) { clearTimeout(estado.timer); pararRelogio(); estado.acompanhando = ""; desligarVivo(); }
     mostrarExecucao(n.slug, n.titulo, n.endereco, m);
     const s = await api("situacao", { slug: n.slug });
-    if (FINAIS.has(s.status)) {
-      clearTimeout(estado.timer); pararRelogio(); estado.acompanhando = "";
-      estadoVM(ESTADO_VM[s.status] || "desligada"); $("tempo").textContent = "—";
-      termLimpar(); termLinha("kaggolab", `última execução de “${n.titulo}”${n.ultimaVez ? " · " + quando(n.ultimaVez) : ""}`);
-      if (s.falha) termLinha("erro", s.falha);
-      carregarSaida(n.slug, s.status);
-    } else acompanhar(n.slug, false);
+    if (vez !== vezAbrir || estado.execSlug !== n.slug) return;
+    mostrarSituacao(n.slug, n.titulo, s, n.ultimaVez);
   } catch (e) { toast(e.message, true); }
+}
+// o trabalho aberto: acompanha se está em andamento, ou mostra a última execução
+function mostrarSituacao(slug, titulo, s, ultimaVez) {
+  if (!FINAIS.has(s.status)) { acompanhar(slug, false); return; }
+  const e = typeof lerEnvio === "function" && lerEnvio(slug);
+  if (e && !ehColab(slug) && !e.visto && Date.now() - e.quando < 60000) { // enviado agora: este fim ainda pode ser o da versão anterior
+    termLimpar(); termLinha("kaggolab", "enviado agora há pouco: esperando a situação da nova execução");
+    estado.enviadoEm = e.quando; acompanhar(slug, true); return;
+  }
+  clearTimeout(estado.timer); pararRelogio(); estado.acompanhando = "";
+  estadoVM(ESTADO_VM[s.status] || "desligada"); $("tempo").textContent = "—";
+  termLimpar(); termLinha("kaggolab", `última execução de “${titulo}”${ultimaVez ? " · " + quando(ultimaVez) : ""}`);
+  if (s.falha) termLinha("erro", s.falha);
+  if (e) { talvezPlanoB(slug, s.status); encerrarEnvio(slug); }
+  carregarSaida(slug, s.status, s.aviso);
 }
 
 // ---------- rodar ----------
 async function rodarAgora() {
+  if ($("btRodar").disabled || document.querySelector("dialog[open]")) return; // já está enviando ou perguntando
   const nome = $("nome").value.trim();
   if (nome.length < 5) { toast("Dê um nome com pelo menos 5 letras.", true); $("nome").focus(); return; }
   if (!ta.value.trim()) { toast("Não há código para rodar.", true); return; }
-  const alvo = estado.provedor === "colab" ? (ehColab(estado.slug) ? estado.slug : "colab-" + slugDe(nome)) : (!ehColab(estado.slug) && estado.slug) || slugDe(nome);
+  const alvo = estado.provedor === "colab" ? (ehColab(estado.slug) ? estado.slug : "colab-" + slugDe(nome)) : (!ehColab(estado.slug) && estado.slug) || slugKaggle(nome);
   if (estado.acompanhando && estado.acompanhando === alvo) {
     toast("Essa máquina já está ligada com esse trabalho. Espere terminar.", true); return;
   }
@@ -784,38 +873,44 @@ async function rodarAgora() {
     else if (r !== "cpu") return;
   }
   const bt = $("btRodar"); const POWER_HTML = bt.innerHTML; bt.disabled = true; bt.classList.add("ocupado"); bt.innerHTML = `<span class="giro" aria-hidden="true"></span> Enviando…`;
+  // tudo é lido antes de esperar qualquer resposta: a pessoa pode abrir outro trabalho enquanto este vai
+  const colab = estado.provedor === "colab", slugPedido = colab === ehColab(estado.slug) ? estado.slug : ""; // o mesmo nome no outro serviço vira outro trabalho
+  const pedido = { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor, guardar: !colab && $("guardar").checked };
+  const planoB = [$("planoB").checked, +$("planoBMin").value], vez = estado.vezEditor;
   try {
-    const colab = estado.provedor === "colab";
     if (colab && !(estado.colab && estado.colab.logado)) { await carregarColab(); if (!estado.colab?.logado) { abrirColab(); throw new Error("Entre com a sua conta Google para rodar no Colab."); } }
-    // o mesmo nome no outro serviço vira outro trabalho
-    const slugPedido = colab === ehColab(estado.slug) ? estado.slug : "";
     if (colab) bt.textContent = "Ligando a máquina…";
-    const pedido = { slug: slugPedido, titulo: nome, codigo: ta.value, maquina: estado.maquina, internet: $("internet").checked, horasMax: +$("limite").value, anexos: colab ? [] : listaAnexos(), provedor: estado.provedor, guardar: !colab && $("guardar").checked };
     const r = await api("rodar", { pedido });
-    estado.slug = r.slug; infoSlug(); guardarRascunho();
+    const mesmo = vez === estado.vezEditor; // se a pessoa abriu outro trabalho durante o envio, o editor é dele
+    if (mesmo) {
+      estado.slug = r.slug;
+      if (r.titulo && r.titulo !== nome && $("nome").value.trim() === nome) $("nome").value = r.titulo; // o envio precisou mudar o nome
+      estado.base = pedido.codigo; infoSlug(); guardarRascunho();
+    }
     if (pedido.guardar) localStorage.setItem("guardar:" + r.slug, "1"); else localStorage.removeItem("guardar:" + r.slug);
-    if (typeof guardarEnvio === "function") guardarEnvio(r.slug, r.versao, pedido);
+    if (typeof guardarEnvio === "function") guardarEnvio(r.slug, r.versao, { ...pedido, titulo: r.titulo || nome }, ...(mesmo ? [] : planoB));
     estado.enviadoEm = Date.now();
     localStorage.setItem("inicio:" + r.slug, String(estado.enviadoEm));
-    localStorage.setItem("maq:" + r.slug, estado.maquina);
-    mostrarExecucao(r.slug, nome, r.endereco, estado.maquina);
+    localStorage.setItem("maq:" + r.slug, pedido.maquina);
+    mostrarExecucao(r.slug, nome, r.endereco, pedido.maquina);
     estado.inicio = estado.enviadoEm;
     termLimpar();
     termLinha("kaggolab", colab
-      ? `enviando “${nome}” para o Google Colab · ${maqInfo(estado.maquina, "colab").nome}`
-      : `enviando “${nome}” para ${maqInfo(estado.maquina, "kaggle").nome} · versão ${r.versao}${$("internet").checked ? " · com internet" : ""}`);
+      ? `enviando “${nome}” para o Google Colab · ${maqInfo(pedido.maquina, "colab").nome}`
+      : `enviando “${nome}” para ${maqInfo(pedido.maquina, "kaggle").nome} · versão ${r.versao}${pedido.internet ? " · com internet" : ""}`);
     if (r.aviso) { termLinha("erro", r.aviso); toast(r.aviso, true); }
+    if (pedido.anexos.length && pedido.maquina !== "Cpu" && planoB[0] && !modeloDoCodigo(pedido.codigo)) termLinha("planob", "com dados do Kaggle anexados, o plano B não leva o trabalho para o Colab: ele espera na fila");
     acompanhar(r.slug, true);
     carregarLista();
   } catch (e) {
     toast(e.message, true);
-    if (e.linha) irParaLinha(e.linha);
+    if (e.linha && vez === estado.vezEditor) irParaLinha(e.linha);
   }
   finally { bt.disabled = false; bt.classList.remove("ocupado"); bt.innerHTML = POWER_HTML; }
 }
 $("btRodar").addEventListener("click", rodarAgora);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); rodarAgora(); }
+  if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); if (!e.repeat) rodarAgora(); }
   if (e.key === "F5") { e.preventDefault(); atualizarTudo(); }
 });
 
@@ -849,10 +944,11 @@ function narrar(st, falha) {
     termLinha("vm", "executando script.py · saída ao vivo");
   } else if (st === "COMPLETE") termLinha("vm", "script terminou · coletando saída");
   else if (st === "ERROR") termLinha("erro", "o script terminou com erro" + (falha ? `: ${falha}` : ""));
+  else if (st === "CANCEL_REQUESTED") termLinha(fonte, "cancelando" + (fonte === "colab" ? ": a máquina está sendo desligada" : ""));
   else if (st.startsWith("CANCEL")) termLinha("erro", "execução cancelada");
 }
 
-function acompanhar(slug, recemEnviado) {
+function acompanhar(slug, recemEnviado, semEspera = false) {
   clearTimeout(estado.timer); pararRelogio(); desligarVivo();
   estado.acompanhando = slug; estado.vistoAtivo = false; estado.ultimo = "";
   const guardado = localStorage.getItem("inicio:" + slug);
@@ -866,21 +962,22 @@ function acompanhar(slug, recemEnviado) {
     try { s = await api("situacao", { slug }); }
     catch (e) { estado.timer = setTimeout(passo, 10000); return; }
     if (estado.acompanhando !== slug) return;
-    if (s.status === "QUEUED" || s.status === "RUNNING") estado.vistoAtivo = true;
+    if (s.status === "QUEUED" || s.status === "RUNNING") { estado.vistoAtivo = true; if (typeof marcarVisto === "function") marcarVisto(slug); }
     // logo depois de enviar, o Kaggle ainda pode responder com o resultado da versão anterior
-    if (FINAIS.has(s.status) && !estado.vistoAtivo && recemEnviado && Date.now() - estado.enviadoEm < 45000) { estado.timer = setTimeout(passo, 4000); return; }
+    if (FINAIS.has(s.status) && !estado.vistoAtivo && recemEnviado && !semEspera && Date.now() - estado.enviadoEm < 60000) { estado.timer = setTimeout(passo, 4000); return; }
     if (s.status !== estado.ultimo) { estado.ultimo = s.status; narrar(s.status, s.falha); }
-    if (typeof talvezPlanoB === "function" && await talvezPlanoB(slug, s.status)) return; // o plano B assumiu e acompanha o trabalho novo
-    if (estado.acompanhando !== slug) return;
     estadoVM(ESTADO_VM[s.status] || "desligada");
+    if (s.fase) $("vmNota").textContent = s.fase[0].toUpperCase() + s.fase.slice(1) + "…";
+    if (typeof talvezPlanoB === "function") talvezPlanoB(slug, s.status); // se assumir, passa a acompanhar o trabalho novo
     if (s.status === "RUNNING") ligarVivo(slug);
     if (FINAIS.has(s.status)) {
       desligarVivo();
       pararRelogio(); estado.acompanhando = "";
       $("term").querySelector(".cursor")?.remove();
-      await carregarSaida(slug, s.status);
+      if (typeof encerrarEnvio === "function") encerrarEnvio(slug);
+      await carregarSaida(slug, s.status, s.aviso);
       carregarConta(); carregarLista();
-      avisarFim(s.status);
+      avisarFim(s);
       return;
     }
     estado.timer = setTimeout(passo, s.status === "RUNNING" ? 5000 : 8000);
@@ -888,10 +985,16 @@ function acompanhar(slug, recemEnviado) {
   estado.timer = setTimeout(passo, recemEnviado ? 3000 : 0);
 }
 
-function avisarFim(st) {
-  const ok = st === "COMPLETE";
-  toast(ok ? "Execução concluída." : "A execução terminou com erro. Veja o console.", !ok);
-  try { if (document.hidden && Notification.permission === "granted") new Notification("Kaggolab", { body: ok ? "Execução concluída" : "Terminou com erro" }); } catch { /* ignora */ }
+// nome: só quando o trabalho não está na tela
+function avisarFim(s, nome = "") {
+  const ok = s.status === "COMPLETE", quem = nome ? `“${nome}”` : "A execução";
+  const txt = ok ? (nome ? `${quem} terminou.` : "Execução concluída.") : s.status === "CANCEL_ACKNOWLEDGED" ? `${quem}: cancelamento concluído.`
+    : `${quem} terminou com erro.${nome ? "" : " Veja o console."}`;
+  toast(txt + (s.aviso ? " " + s.aviso : ""), !ok || !!s.aviso);
+  notificar("Kaggolab", txt + (s.aviso ? " " + s.aviso : ""));
+}
+function notificar(titulo, body) {
+  try { if (document.hidden && Notification.permission === "granted") new Notification(titulo, { body }); } catch { /* ignora */ }
 }
 
 // os modelos que a execução baixou vão para o notebook de cache da conta (uma vez por envio, na CPU, sem cota)
@@ -899,15 +1002,18 @@ async function guardarModelos(slug, s) {
   if (!localStorage.getItem("guardar:" + slug)) return;
   localStorage.removeItem("guardar:" + slug);
   if (!s.cache) return;
+  const dizer = (fonte, txt) => { if (estado.execSlug === slug) termLinha(fonte, txt); };
   try {
     const r = await api("guardarCache", { slug });
-    if (r.cache) termLinha("kaggolab", "guardando os modelos na sua conta (na CPU, sem gastar cota): a próxima execução começa sem baixar");
-  } catch (e) { termLinha("erro", "não consegui guardar os modelos: " + e.message); }
+    if (r.cache) dizer("kaggolab", "guardando os modelos na sua conta (na CPU, sem gastar cota): a próxima execução começa sem baixar");
+  } catch (e) { dizer("erro", "não consegui guardar os modelos: " + e.message); }
 }
 
-async function carregarSaida(slug, status) {
+async function carregarSaida(slug, status, aviso = "") {
   try {
     const s = await api("saida", { slug });
+    if (estado.execSlug !== slug) return; // a tela já mostra outro trabalho
+    descarregarVivo();
     $("term").querySelector(".vivo")?.remove();
     if (s.log && s.log.trim()) termSaida(s.log); else termLinha("vm", "(o script não imprimiu nada)");
     aplicarTelemetria(s.telemetria);
@@ -925,7 +1031,8 @@ async function carregarSaida(slug, status) {
       if (primeiro >= 0 && status === "COMPLETE") termLinha("kaggolab", `vídeo pronto: clique em “assistir” ao lado de ${estado.arquivos[primeiro].nome}`);
       $("btBaixar").disabled = false;
     }
-    if (status) termLinha(status === "COMPLETE" ? "vm" : "erro", `desligada · ${estado.arquivos.length} arquivo(s) gerado(s)`);
+    if (aviso) termLinha("erro", aviso);
+    if (status) termLinha(status === "COMPLETE" ? "vm" : "erro", `${/pode (continuar|ter ficado) ligada/.test(aviso) ? "terminou" : "desligada"} · ${estado.arquivos.length} arquivo(s) gerado(s)`);
   } catch (e) {
     termLinha("erro", e.message);
   }
@@ -975,11 +1082,18 @@ $("btApagar").addEventListener("click", async () => {
   if (!ok) return;
   try {
     await api("apagar", { slug });
+    if (typeof encerrarEnvio === "function" && !(colab && rodando)) encerrarEnvio(slug);
     if (colab && rodando) { toast("Desligando a máquina do Colab…"); return; } // o acompanhamento mostra o fim
     if (estado.acompanhando === slug) { clearTimeout(estado.timer); pararRelogio(); estado.acompanhando = ""; desligarVivo(); }
     toast(colab ? "Tirado do histórico." : "Apagado do Kaggle.");
     localStorage.removeItem("inicio:" + slug); localStorage.removeItem("maq:" + slug);
-    if (estado.slug === slug) novo();
+    if (estado.slug === slug) {
+      // o código fica guardado: apagar o notebook não precisa levar junto o texto
+      const apagado = { ...rascunhoAtual(), slug: "" };
+      estado.slug = ""; // o rascunho guardado também não pode apontar para o que foi apagado
+      novo();
+      if (apagado.codigo.trim()) toast(colab ? "Tirado do histórico." : "Apagado do Kaggle.", false, { rotulo: "Recuperar o código", fazer: () => trocarConteudo(() => aplicarRascunho(apagado), "", false) });
+    }
     mostrarExecucao("", "", "", estado.maquina); $("tempo").textContent = "00:00"; termInicial();
     carregarLista();
   } catch (e) { toast(e.message, true); }
@@ -1016,6 +1130,8 @@ function confirmar(titulo, texto) {
     d.addEventListener("close", () => ok(d.returnValue === "sim"), { once: true });
   });
 }
+
+for (const b of document.querySelectorAll("dialog [data-fechar]")) b.addEventListener("click", () => b.closest("dialog").close("cancelar"));
 
 // ---------- configurações (token) ----------
 function abrirConfig() { $("token").value = ""; $("tokenErro").textContent = ""; $("dlgConfig").showModal(); $("token").focus(); }
@@ -1082,12 +1198,7 @@ atualizarTudo().then(() => {
   api("situacao", { slug: estado.slug }).then((s) => {
     const m = localStorage.getItem("maq:" + estado.slug) || estado.maquina;
     mostrarExecucao(estado.slug, $("nome").value, estado.conta && !ehColab(estado.slug) ? `https://www.kaggle.com/code/${estado.conta.usuario}/${estado.slug}` : "", m);
-    if (!FINAIS.has(s.status)) acompanhar(estado.slug, false);
-    else {
-      estadoVM(ESTADO_VM[s.status] || "desligada"); $("tempo").textContent = "—";
-      termLimpar(); termLinha("kaggolab", `última execução de “${$("nome").value}”`);
-      carregarSaida(estado.slug, s.status);
-    }
+    mostrarSituacao(estado.slug, $("nome").value, s);
   }).catch(() => { /* ainda não existe no Kaggle */ });
 });
 try { if (Notification.permission === "default") Notification.requestPermission(); } catch { /* ignora */ }

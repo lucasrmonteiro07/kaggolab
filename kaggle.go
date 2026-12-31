@@ -5,6 +5,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +22,9 @@ import (
 	"time"
 )
 
-const apiBase = "https://api.kaggle.com/v1/"
-
 var (
+	apiBase = "https://api.kaggle.com/v1/" // variável só para os testes
+
 	http0 = &http.Client{Timeout: 60 * time.Second}
 
 	muUsuario sync.Mutex
@@ -59,6 +61,14 @@ func salvarToken(t string) error {
 	return nil
 }
 
+// erroKaggle guarda o código HTTP da recusa, para separar "não existe" de "não consegui saber".
+type erroKaggle struct {
+	codigo int
+	msg    string
+}
+
+func (e erroKaggle) Error() string { return e.msg }
+
 // chamar faz POST {servico}/{metodo} com JSON e decodifica a resposta em out (se não for nil).
 func chamar(servico, metodo string, req any, out any) error {
 	tok, err := lerToken()
@@ -87,15 +97,17 @@ func chamar(servico, metodo string, req any, out any) error {
 		}
 		switch resp.StatusCode {
 		case 401:
-			return errors.New("O Kaggle recusou o token (expirado ou apagado). Gere outro e cole em Configurações.")
+			msg = "O Kaggle recusou o token (expirado ou apagado). Gere outro e cole em Configurações."
 		case 403:
-			return fmt.Errorf("Sem permissão no Kaggle: %s", vazio(msg, "verifique o telefone da conta"))
+			msg = "Sem permissão no Kaggle: " + vazio(msg, "verifique o telefone da conta")
 		case 404:
-			return fmt.Errorf("Não encontrado no Kaggle: %s", vazio(msg, metodo))
+			msg = "Não encontrado no Kaggle: " + vazio(msg, metodo)
 		case 429:
-			return errors.New("O Kaggle pediu para esperar (muitas chamadas). Tente de novo em instantes.")
+			msg = "O Kaggle pediu para esperar (muitas chamadas). Tente de novo em instantes."
+		default:
+			msg = fmt.Sprintf("Kaggle respondeu %d: %s", resp.StatusCode, vazio(msg, resp.Status))
 		}
-		return fmt.Errorf("Kaggle respondeu %d: %s", resp.StatusCode, vazio(msg, resp.Status))
+		return erroKaggle{resp.StatusCode, msg}
 	}
 	if out == nil || len(b) == 0 {
 		return nil
@@ -196,6 +208,9 @@ type Notebook struct {
 	Linguagem string   `json:"linguagem,omitempty"`
 	Endereco  string   `json:"endereco"`
 	Anexos    []string `json:"anexos,omitempty"`
+	Copia     string   `json:"copia,omitempty"`     // por que rodar isto pelo app cria uma cópia (vazio = atualiza o mesmo)
+	NomeCopia string   `json:"nomeCopia,omitempty"` // título pronto da cópia (vazio = não precisa)
+	SoSite    bool     `json:"soSite,omitempty"`    // o nome começa com "colab-", que o app usa para os trabalhos do Colab
 }
 
 type metaKaggle struct {
@@ -209,6 +224,7 @@ type metaKaggle struct {
 	EnableTpu            bool   `json:"enableTpu"`
 	EnableInternet       bool   `json:"enableInternet"`
 	MachineShape         string `json:"machineShape"`
+	IsPrivate            bool   `json:"isPrivate"`
 	CurrentVersionNumber int    `json:"currentVersionNumber"`
 
 	DatasetDataSources     []string `json:"datasetDataSources"`
@@ -264,6 +280,7 @@ func listarNotebooks() ([]Notebook, error) {
 		if ehCache(n.Slug) {
 			continue // notebook de modelos guardados: o app cuida dele sozinho
 		}
+		n.SoSite = ehColab(n.Slug)
 		n.Maquina = "" // a listagem não traz a máquina; a página usa a que ela mesma enviou
 		lista = append(lista, n)
 	}
@@ -295,10 +312,89 @@ func abrirNotebook(slug string) (Notebook, error) {
 	n.Codigo = semTelemetria(r.Blob.Source)
 	n.Anexos = anexosDoNotebook(r.Metadata)
 	n.Linguagem = r.Blob.Language
+	if n.Copia = motivoCopia(r.Metadata); n.Copia != "" {
+		n.NomeCopia = nomeDaCopia(n.Titulo, n.Slug)
+	}
 	if n.Tipo == "notebook" {
 		n.Codigo = notebookParaScript(r.Blob.Source)
 	}
 	return n, nil
+}
+
+// motivoCopia diz por que o app não deve gravar por cima deste notebook: ele envia scripts Python privados, e
+// isso trocaria as células e as saídas de um notebook do site, ou tiraria do ar algo público.
+func motivoCopia(m metaKaggle) string {
+	switch {
+	case m.KernelType != "" && !strings.EqualFold(m.KernelType, "script"):
+		return "é um notebook feito no site"
+	case m.Language != "" && !strings.EqualFold(m.Language, "python"):
+		return "não é Python"
+	case !m.IsPrivate:
+		return "é público"
+	}
+	return ""
+}
+
+const sufixoCopia = " Kaggolab"
+
+// nomeDaCopia monta o título da cópia (o Kaggle aceita até 50 letras). Quando precisa cortar, inclui um trecho
+// do hash do notebook original: dois nomes com o mesmo começo não podem cair na mesma cópia.
+func nomeDaCopia(titulo, slug string) string {
+	titulo = strings.TrimSpace(titulo)
+	if len([]rune(titulo)) > 50-len(sufixoCopia) {
+		h := " " + hashCurto(slug)
+		titulo = cortarTitulo(titulo, 50-len(sufixoCopia)-len(h)) + h
+	}
+	return titulo + sufixoCopia
+}
+
+func hashCurto(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:3])
+}
+
+func cortarTitulo(titulo string, max int) string {
+	if r := []rune(titulo); len(r) > max {
+		titulo = string(r[:max])
+	}
+	return strings.TrimSpace(titulo)
+}
+
+// metaDe lê os dados do notebook. Se ele não existe (o Kaggle responde "sem permissão"), existe=false sem erro;
+// qualquer outra falha volta como erro, porque não dá para saber se o nome está livre.
+func metaDe(u, slug string) (m metaKaggle, existe bool, err error) {
+	var r struct {
+		Metadata metaKaggle `json:"metadata"`
+	}
+	err = chamar("kernels.KernelsApiService", "GetKernel", map[string]any{"userName": u, "kernelSlug": slug}, &r)
+	var ek erroKaggle
+	switch {
+	case errors.As(err, &ek) && (ek.codigo == 403 || ek.codigo == 404):
+		return metaKaggle{}, false, nil
+	case err != nil:
+		return metaKaggle{}, false, err
+	case r.Metadata.Slug == "" && r.Metadata.Ref == "":
+		return metaKaggle{}, false, errors.New("o Kaggle respondeu sem os dados do notebook")
+	}
+	return r.Metadata, true, nil
+}
+
+var pausaConferir = 2 * time.Second // antes da segunda tentativa
+
+// motivoNoNome diz por que o app não pode gravar neste nome (vazio = pode). Sem resposta certa do Kaggle, dá erro.
+func motivoNoNome(u, slug string) (string, error) {
+	m, tem, err := metaDe(u, slug)
+	if err != nil {
+		time.Sleep(pausaConferir)
+		m, tem, err = metaDe(u, slug)
+	}
+	if err != nil {
+		return "", fmt.Errorf("Não enviei: não consegui conferir se já existe um notebook com esse nome no Kaggle. Tente de novo em instantes. (%w)", err)
+	}
+	if !tem {
+		return "", nil
+	}
+	return motivoCopia(m), nil
 }
 
 // notebookParaScript junta as células de código de um .ipynb num script (as de texto viram comentário).
@@ -355,6 +451,7 @@ type Pedido struct {
 }
 
 type Enviado struct {
+	Titulo   string `json:"titulo"` // pode mudar no envio (cópia, nome que começa com "Colab")
 	Slug     string `json:"slug"`
 	Versao   int    `json:"versao"`
 	Endereco string `json:"endereco"`
@@ -399,6 +496,28 @@ func rodar(p Pedido) (Enviado, error) {
 	slug := p.Slug
 	if slug == "" {
 		slug = slugDe(p.Titulo)
+	}
+	avisos := []string{}
+	if ehColab(slug) { // "colab-" no começo é como o app reconhece os trabalhos do Colab
+		p.Titulo = "Kaggle " + cortarTitulo(p.Titulo, 50-len("Kaggle "))
+		slug = slugDe(p.Titulo)
+		avisos = append(avisos, "O trabalho foi enviado como “"+p.Titulo+"”: no Kaggle, o nome não pode começar com “Colab”.")
+	}
+	motivo, err := motivoNoNome(u, slug)
+	if err != nil {
+		return Enviado{}, err
+	}
+	if motivo != "" {
+		p.Titulo = nomeDaCopia(p.Titulo, slug)
+		slug = slugDe(p.Titulo)
+		outro, err := motivoNoNome(u, slug)
+		if err != nil {
+			return Enviado{}, err
+		}
+		if outro != "" {
+			return Enviado{}, errors.New("Já existe um notebook com esse nome que o app não pode substituir (" + motivo + "). Escolha outro nome.")
+		}
+		avisos = append(avisos, "Já existe um notebook com esse nome no Kaggle e ele "+motivo+". Para não substituir, enviei uma cópia privada: “"+p.Titulo+"”.")
 	}
 	texto := comTelemetria(p.Codigo)
 	if p.Guardar && !ehCache(slug) {
@@ -471,15 +590,20 @@ func rodar(p Pedido) (Enviado, error) {
 			slug = r.Ref[i+1:]
 		}
 	}
-	env := Enviado{Slug: slug, Versao: r.VersionNumber, Endereco: "https://www.kaggle.com/code/" + u + "/" + slug}
+	esquecerVersao(slug)
+	if r.VersionNumber == 1 { // notebook novo: o que foi baixado com esse nome é de outro, apagado
+		esquecerBaixados(slug)
+	}
+	env := Enviado{Titulo: p.Titulo, Slug: slug, Versao: r.VersionNumber, Endereco: "https://www.kaggle.com/code/" + u + "/" + slug}
 	var invalidos []string
 	invalidos = append(invalidos, r.InvalidDatasetSources...)
 	invalidos = append(invalidos, r.InvalidModelSources...)
 	invalidos = append(invalidos, r.InvalidCompetitionSources...)
 	invalidos = append(invalidos, r.InvalidKernelSources...)
 	if len(invalidos) > 0 {
-		env.Aviso = "O Kaggle não aceitou estes anexos (não existem ou você não tem acesso; em competição, é preciso aceitar as regras no site): " + strings.Join(invalidos, ", ")
+		avisos = append(avisos, "O Kaggle não aceitou estes anexos (não existem ou você não tem acesso; em competição, é preciso aceitar as regras no site): "+strings.Join(invalidos, ", "))
 	}
+	env.Aviso = strings.Join(avisos, " ")
 	return env, nil
 }
 
@@ -495,6 +619,8 @@ func nn(l []string) []string {
 type Situacao struct {
 	Status string `json:"status"` // QUEUED, RUNNING, COMPLETE, ERROR, CANCEL_REQUESTED, CANCEL_ACKNOWLEDGED, NEW_SCRIPT
 	Falha  string `json:"falha"`
+	Aviso  string `json:"aviso,omitempty"` // terminou, mas algo precisa de atenção (só no Colab)
+	Fase   string `json:"fase,omitempty"`  // o que o app está fazendo agora (só no Colab)
 }
 
 func situacao(slug string) (Situacao, error) {
@@ -640,59 +766,6 @@ func pastaDownloads(slug string) string {
 	return novo
 }
 
-func baixarSaida(slug string, nomes []string) (string, int, error) {
-	if ehColab(slug) { // o app já baixou tudo quando o trabalho terminou
-		s, _ := saidaColab(slug)
-		return pastaDownloads(slug), len(s.Arquivos), nil
-	}
-	s, err := lerSaida(slug)
-	if err != nil {
-		return "", 0, err
-	}
-	quero := map[string]bool{}
-	for _, n := range nomes {
-		quero[n] = true
-	}
-	dest := pastaDownloads(slug)
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", 0, err
-	}
-	cli := &http.Client{Timeout: 30 * time.Minute}
-	n := 0
-	for _, a := range s.Arquivos {
-		if len(quero) > 0 && !quero[a.Nome] {
-			continue
-		}
-		alvo := filepath.Join(dest, filepath.FromSlash(a.Nome))
-		if rel, err := filepath.Rel(dest, alvo); err != nil || strings.HasPrefix(rel, "..") {
-			continue // nome de arquivo fora da pasta: ignora
-		}
-		_ = os.MkdirAll(filepath.Dir(alvo), 0o755)
-		resp, err := cli.Get(a.URL)
-		if err != nil {
-			return dest, n, fmt.Errorf("falha ao baixar %s: %v", a.Nome, err)
-		}
-		if resp.StatusCode != 200 {
-			resp.Body.Close()
-			return dest, n, fmt.Errorf("falha ao baixar %s: %s", a.Nome, resp.Status)
-		}
-		f, err := os.Create(alvo)
-		if err == nil {
-			_, err = io.Copy(f, resp.Body)
-			f.Close()
-		}
-		resp.Body.Close()
-		if err != nil {
-			return dest, n, err
-		}
-		n++
-	}
-	if s.Log != "" {
-		_ = os.WriteFile(filepath.Join(dest, "log.txt"), []byte(s.Log), 0o644)
-	}
-	return dest, n, nil
-}
-
 func apagarNotebook(slug string) error {
 	if ehColab(slug) {
 		return pararColab(slug)
@@ -704,6 +777,7 @@ func apagarNotebook(slug string) error {
 	if err := chamar("kernels.KernelsApiService", "DeleteKernel", map[string]any{"userName": u, "kernelSlug": slug}, nil); err != nil {
 		return err
 	}
+	esquecerBaixados(slug)
 	if !ehCache(slug) { // os modelos guardados do trabalho vão junto (se houver)
 		_ = chamar("kernels.KernelsApiService", "DeleteKernel", map[string]any{"userName": u, "kernelSlug": slugCache(slug)}, nil)
 	}

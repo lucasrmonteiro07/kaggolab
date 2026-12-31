@@ -69,15 +69,17 @@ Também abre `.py` e `.ipynb` do computador e anexa datasets, modelos e competi�
 | **Cota** | 30 h de GPU e 20 h de TPU por semana, mostradas no topo | a do Colab grátis, variável |
 | **Fila** | pode esperar quando a GPU está concorrida | a máquina sai na hora |
 | **Dados** | anexa datasets, modelos e competições | — |
-| **Fica aberto?** | não: roda no Kaggle mesmo com o app fechado | sim: o app acompanha a máquina |
+| **Fica aberto?** | não: roda no Kaggle mesmo com o app fechado | sim: ao fechar, o app pergunta e desliga a máquina |
 
 ### Plano B
 
 Com **Plano B após 15 min** ligado (o padrão), um trabalho de GPU ou TPU que ficar na fila do Kaggle por mais tempo que isso:
 
-1. sai da fila do Kaggle (o notebook recém-criado é apagado; um notebook com versões anteriores nunca é apagado);
-2. roda no **Colab**, que entrega a máquina na hora, ou, sem login no Colab, na **CPU do Kaggle**, que não tem fila;
+1. o app pede uma máquina no **Colab** ou, sem login no Colab, usa a **CPU do Kaggle**, que não tem fila;
+2. só quando ela começa a rodar o trabalho sai da fila do Kaggle (o notebook recém-criado é apagado; um notebook com versões anteriores nunca é apagado). Se o Colab não entregar a máquina, o trabalho continua na fila;
 3. se for um modelo de vídeo pesado (LTX-Video ou Wan 2.1), troca pelo **AnimateDiff-Lightning** com os mesmos prompts: numa T4 do Colab, 2 vídeos saem em ~3 min.
+
+Trabalhos com datasets, modelos ou competições do Kaggle anexados não vão para o Colab, que não tem esses dados: eles ficam na fila.
 
 Enquanto espera, a tela mostra quanto falta para o plano B assumir. O app também avisa quando há uma versão nova aqui no GitHub.
 
@@ -87,6 +89,7 @@ Com **Guardar modelos** ligado (o padrão, só no Kaggle), os pesos que um traba
 
 - **O que é guardado:** o cache do Hugging Face (`~/.cache/huggingface`), o do torch hub (`~/.cache/torch`) e qualquer pasta marcada no script com uma linha `# kaggolab: guardar /caminho/da/pasta`. Os modelos de vídeo já marcam a pasta de pesos do Wan2GP.
 - **Quando é guardado:** só quando a execução baixou algo novo (10 MB ou mais). O app roda o notebook de cache na CPU do Kaggle, sem gastar cota.
+- **O que nunca é guardado:** o token do Hugging Face que o `login()` grava no cache.
 - **Limite:** a saída de um trabalho no Kaggle vai até 20 GB. O que passar disso fica de fora e continua sendo baixado. O LTX-Video, com cerca de 20,6 GB de pesos, cabe só em parte.
 - **Apagar:** apagar um trabalho apaga também os modelos guardados dele.
 
@@ -174,7 +177,9 @@ go test ./...
 |---|---|
 | `main.go`, `main_windows.go` | servidor local, janela WebView2, instância única, modo MCP |
 | `kaggle.go` | cliente da API do Kaggle: enviar, situação, saída, cota, lista |
+| `baixar.go` | baixa os arquivos gerados e sabe de qual versão do notebook eles são |
 | `colab.go`, `vivo_colab.go` | trabalhos no Colab pelo `google-colab-cli` e console ao vivo |
+| `colab_vida.go` | histórico do Colab dividido entre janela e MCP, e máquinas que sobraram ligadas |
 | `vivo.go` | repassa o log ao vivo do Kaggle para a página (SSE) |
 | `telemetria.go` | medidor de GPU, CPU e RAM injetado no script |
 | `sintaxe.go` | checagem de sintaxe com o Python local |
@@ -187,6 +192,7 @@ go test ./...
 | `config.go` | `.env` e migração de pastas |
 | `versao.go` | versão do app e aviso de versão nova no GitHub |
 | `web/planob.js` | plano B quando a fila do Kaggle trava |
+| `testes/` | testes da interface no Node, com servidor e tela falsos (o `go test` já os chama) |
 | `web/` | interface (HTML, CSS e JS puros) e os modelos prontos em `web/modelos/` |
 
 </details>

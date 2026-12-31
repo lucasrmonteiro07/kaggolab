@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kaggolab</title>
 <link rel="stylesheet" href="app.css">
 <script src="maquina.js" defer></script>
@@ -46,7 +47,7 @@
       <div class="vm-base">
         <div class="medidor" id="medCPU"><span>CPU</span><div class="barra"><i></i></div><b>–</b></div>
         <div class="medidor" id="medRAM"><span>RAM</span><div class="barra"><i></i></div><b>–</b></div>
-        <small class="vm-nota" id="vmNota">As medidas da máquina aparecem enquanto o trabalho roda.</small>
+        <small class="vm-nota" id="vmNota">As medidas aparecem durante a execução.</small>
       </div>
     </div>
 
@@ -133,7 +134,7 @@
     <p>Gere em <b>kaggle.com → Settings → API Tokens → Generate New Token</b> e cole aqui. Ele fica salvo só neste computador, no arquivo <code>.env</code> ao lado do Kaggolab.exe (que nunca vai para o git).</p>
     <input id="token" type="password" placeholder="KGAT_…" autocomplete="off" spellcheck="false">
     <p class="erro" id="tokenErro"></p>
-    <menu><button value="cancelar">Cancelar</button><button class="primario" id="btSalvarToken" value="salvar">Salvar</button></menu>
+    <menu><button type="button" data-fechar>Cancelar</button><button class="primario" id="btSalvarToken" value="salvar">Salvar</button></menu>
   </form>
 </dialog>
 
@@ -146,7 +147,7 @@
       <input id="colabCodigo" placeholder="código de autorização" autocomplete="off" spellcheck="false">
     </div>
     <p class="erro" id="colabErro"></p>
-    <menu><button value="cancelar">Cancelar</button><button id="btColabAbrir">Abrir a página do Google</button><button class="primario" id="btColabEntrar" value="entrar" disabled>Entrar</button></menu>
+    <menu><button type="button" data-fechar>Cancelar</button><button type="button" id="btColabAbrir">Abrir a página do Google</button><button class="primario" id="btColabEntrar" value="entrar" disabled>Entrar</button></menu>
   </form>
 </dialog>
 
@@ -181,6 +182,9 @@
   </form>
 </dialog>
 
-<div class="toast" id="toast" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path id="toastIc" d="M20 6 9 17l-5-5"/></svg><span id="toastTxt"></span></div>
+<div class="toasts">
+  <div class="toast" id="toastAcao" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path id="toastAcaoIc" d="M20 6 9 17l-5-5"/></svg><span id="toastAcaoTxt"></span><button type="button" id="toastBt"></button></div>
+  <div class="toast" id="toast" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path id="toastIc" d="M20 6 9 17l-5-5"/></svg><span id="toastTxt"></span></div>
+</div>
 </body>
 </html>

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // vivoColab: no Colab o próprio app guarda a saída do trabalho; repassa o que já veio e espera o resto.
@@ -35,6 +36,14 @@ func vivoColab(w http.ResponseWriter, r *http.Request, fl http.Flusher, slug str
 		}
 		select {
 		case <-aviso:
+		case <-time.After(3 * time.Second):
+			if !t.meu { // rodando em outro processo: quem conta que acabou é o histórico no disco
+				if t = acharTrabalho(slug); t == nil {
+					fmt.Fprint(w, "event: fim\ndata: {}\n\n")
+					fl.Flush()
+					return
+				}
+			}
 		case <-r.Context().Done():
 			return
 		}
